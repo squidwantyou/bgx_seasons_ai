@@ -37,6 +37,7 @@ pnpm promote --rollback                    # 回滚到 previous
 pnpm a1 --games 1 --policy-dir data/policies/seasons-2p       # 用 current 参数，启动日志有 policy.canary
 pnpm arena --minutes 30 --seed soak --out-dir data/soak       # 4 房常驻循环 + 指标 JSONL
 pnpm soak:report --metrics data/soak/metrics.jsonl            # 汇总 RSS/非法/生产延迟/DB 增长
+pnpm genome3                                        # Genome v3 注册表（2699 基因）；--json / --out 导出
 ```
 
 - `src/engine/a2.ts`：单局 A2 主循环（view-only 决策，非法动作直接抛错）。

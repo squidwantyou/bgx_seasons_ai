@@ -21,7 +21,8 @@
     "promote": "tsx --tsconfig tsconfig.runtime.json scripts/promote.ts",
     "parity": "tsx --tsconfig tsconfig.runtime.json scripts/parity.ts",
     "arena": "tsx --tsconfig tsconfig.runtime.json scripts/arena.ts",
-    "soak:report": "tsx --tsconfig tsconfig.runtime.json scripts/soak-report.ts"
+    "soak:report": "tsx --tsconfig tsconfig.runtime.json scripts/soak-report.ts",
+    "genome3": "tsx --tsconfig tsconfig.runtime.json scripts/genome3.ts"
   },
   "dependencies": {
     "@bgx/game-kit": "link:../boardgamex/packages/game-kit",
