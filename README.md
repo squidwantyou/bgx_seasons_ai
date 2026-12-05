@@ -29,6 +29,7 @@ pnpm check:engine   # 引擎指纹锁校验
 pnpm smoke          # 最小冒烟
 pnpm a2 --games 1000 --seed a2 --out data/a2-1000.json
 pnpm evaluate --games 1000 --seed p4 --opponent random --out data/eval-random.json
+pnpm evolve:v3
 pnpm evolve --generations 10 --population 8 --games 16 --validation-games 60 --seed evo1 --out-dir data/evo
 pnpm a1 --games 20 --concurrency 4 --seed a1 --out data/a1.json   # 只指向训练服 8791
 pnpm parity --samples 500                  # A1/A2 固定 view 决策一致性
@@ -78,3 +79,7 @@ pnpm warmstart --games 10000 --seed-base 1 --out-dir data/warmstart  # Stage 0 w
 2. 检查上游仓库没有本项目的改动。
 3. 确认生产 `bgx.service` 健康。
 4. 按 SPEC 的 P0 开始；每阶段结束更新 WORKLOG。
+
+## Genome v3
+
+`pnpm genome3` 打印基因注册表；`pnpm warmstart` 做 Stage 0 warm start；`pnpm evolve:v3` 跑 Stage A–E（每代写 `data/evolve-v3/checkpoint.json`，可 `--resume`）。

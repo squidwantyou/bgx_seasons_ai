@@ -23,7 +23,8 @@
     "arena": "tsx --tsconfig tsconfig.runtime.json scripts/arena.ts",
     "soak:report": "tsx --tsconfig tsconfig.runtime.json scripts/soak-report.ts",
     "genome3": "tsx --tsconfig tsconfig.runtime.json scripts/genome3.ts",
-    "warmstart": "tsx --tsconfig tsconfig.runtime.json scripts/warmstart.ts"
+    "warmstart": "tsx --tsconfig tsconfig.runtime.json scripts/warmstart.ts",
+    "evolve:v3": "tsx --tsconfig tsconfig.runtime.json scripts/evolve-v3.ts"
   },
   "dependencies": {
     "@bgx/game-kit": "link:../boardgamex/packages/game-kit",

@@ -32,6 +32,8 @@ export interface A2RunOptions {
   readonly focusSeat?: 0 | 1;
   /** 每步决策回调（parity 采样用）；不改变对局 */
   readonly onDecision?: (trace: DecisionTrace) => void;
+  /** 是否计算终局/轨迹哈希；批量训练可关掉省 CPU（默认 true） */
+  readonly computeHashes?: boolean;
 }
 
 export interface A2GameResult {
@@ -71,6 +73,7 @@ export function runA2Game(options: A2RunOptions): A2GameResult {
   const focusSeat = options.focusSeat ?? 0;
   const maxSteps = options.maxSteps ?? 20_000;
   const candidatesOf = options.candidateGenerator ?? generateCandidates;
+  const computeHashes = options.computeHashes !== false;
   const trace: { seat: number; action: SeasonsAction }[] = [];
 
   let state = seasons.setup(2, { pool: 'standard' }, createRng(options.seed));
@@ -165,7 +168,7 @@ export function runA2Game(options: A2RunOptions): A2GameResult {
         hand: view.players[actor]?.hand ?? null,
       });
     }
-    trace.push({ seat: actor, action: decision.action });
+    if (computeHashes || options.keepTrace === true) trace.push({ seat: actor, action: decision.action });
     state = reduced.state;
     seq += 1;
   }
@@ -186,8 +189,8 @@ export function runA2Game(options: A2RunOptions): A2GameResult {
     draw: result.draw,
     scores: scoresBySeat(result),
     rankings: rankingsOf(state),
-    finalStateHash: stateHash(state),
-    traceHash: traceHashOf(trace),
+    finalStateHash: computeHashes ? stateHash(state) : '',
+    traceHash: computeHashes ? traceHashOf(trace) : '',
     durationMs: performance.now() - startedAt,
     ...(options.keepTrace ? { trace } : {}),
   };

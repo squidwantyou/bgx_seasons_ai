@@ -62,6 +62,8 @@ export interface EvaluateOptions {
   readonly seedBase: number;
   readonly opponents?: readonly OpponentSpec[];
   readonly maxSteps?: number;
+  /** 批量评估可关掉哈希；默认 true */
+  readonly computeHashes?: boolean;
 }
 
 function evaluatePolicy(
@@ -88,6 +90,7 @@ function evaluatePolicy(
           opponentParams: defaultParams(),
           focusSeat,
           maxSteps: options.maxSteps ?? 5000,
+          computeHashes: options.computeHashes ?? true,
         });
         const bucket = byOpponent[opponent.name];
         bucket.games += 1;
