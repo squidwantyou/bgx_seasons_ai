@@ -2,7 +2,7 @@
 
 在 BGX 上对局的**四季 AI**。**独立于 BGX 仓库**，不修改 `boardgamex` / `bgx_seasons`。
 
-当前状态：**P0 脚手架 + P1 A2 主循环 + P2 普通动作 + P3 完整动作/选择 + P4 启发式策略 v1 + P5 进化自对弈 + P6 A1 真协议 runner + P7 契约/晋升 已完成**（2026-12-05）。
+当前状态：**P0 脚手架 + P1 A2 主循环 + P2 普通动作 + P3 完整动作/选择 + P4 启发式策略 v1 + P5 进化自对弈 + P6 A1 真协议 runner + P7 契约/晋升 + P8 运营化 已完成（30 分钟 4 房 soak 通过；24h soak 待按手册跑）**（2026-12-05）。
 
 - 技术方案：A3 = A2 进程内批量自对弈训练 + A1 真协议 socket 对局验证，共用 view-only 策略与候选生成。
 - 首个目标：二人四季（seasons 2p），8 bots / 4 局并发。
@@ -35,6 +35,8 @@ pnpm parity --samples 500                  # A1/A2 固定 view 决策一致性
 pnpm promote --champion data/evo/champion.json --source evo   # 晋升 current
 pnpm promote --rollback                    # 回滚到 previous
 pnpm a1 --games 1 --policy-dir data/policies/seasons-2p       # 用 current 参数，启动日志有 policy.canary
+pnpm arena --minutes 30 --seed soak --out-dir data/soak       # 4 房常驻循环 + 指标 JSONL
+pnpm soak:report --metrics data/soak/metrics.jsonl            # 汇总 RSS/非法/生产延迟/DB 增长
 ```
 
 - `src/engine/a2.ts`：单局 A2 主循环（view-only 决策，非法动作直接抛错）。
@@ -47,6 +49,7 @@ pnpm a1 --games 1 --policy-dir data/policies/seasons-2p       # 用 current 参�
 - `src/policy/decide.ts`：A1 与 parity 共用的 `decideAction`（候选生成 + 剔除非法 + 策略决策 + 动作必须在候选内）。
 - `src/policy/store.ts` + `scripts/promote.ts`：参数版本库（`versions/<id>.json` + `current.json`），同目录临时文件 + rename 原子写；current 记录引擎指纹，启动加载时与 engine.lock.json 不一致即拒绝；`--rollback` 回到 previous。
 - `scripts/parity.ts`：从 A2 自对弈采样固定 view，重放 A1 决策路径并校验 `canAct`；P7 实测 500/500 一致、canAct 失败 0。
+- `src/a1/` + `scripts/arena.ts`：8 bots / 4 房常驻 supervisor，每 batch 写 `metrics.jsonl`（RSS、可用内存、DB 大小、生产 healthz 延迟、非法数），`state.json` 支持重启续跑；RSS > 512MB 自杀交给 systemd 重启。部署单元与手册见 `deploy/`（`bgx-train.slice`、`bgx-train.service`、`bgx-seasons-arena.service`、`arena.env.example`、`deploy/README.md`）。
 - `src/evo/` + `scripts/evolve.ts`：8 个体、锦标赛选择、均匀交叉、三角变异、精英保留、hall of fame；训练/验证 seed 分段隔离，checkpoint 每代原子落盘、可 resume。P5 实测（seed evo1，10 代）：champion `488a99d52a8b4133` 验证集 **86.7%**，默认参数同验证集 **80.0%**；从零重跑逐代与 champion id 完全一致。
 
 ## 设计要点

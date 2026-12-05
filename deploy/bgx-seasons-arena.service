@@ -1,0 +1,27 @@
+[Unit]
+Description=BGX seasons AI arena (8 bots / 4 rooms)
+After=bgx-train.service
+Wants=bgx-train.service
+
+[Service]
+Type=simple
+User=bgx
+Group=bgx
+WorkingDirectory=/opt/bgx-seasons-ai
+EnvironmentFile=/etc/bgx-seasons-ai/arena.env
+ExecStart=/usr/local/bin/node /opt/bgx-seasons-ai/node_modules/tsx/dist/cli.mjs --tsconfig /opt/bgx-seasons-ai/tsconfig.runtime.json /opt/bgx-seasons-ai/scripts/arena.ts --minutes 0 --out-dir /var/lib/bgx-seasons-ai/arena --accounts /var/lib/bgx-seasons-ai/accounts/a1.json --cookies /var/lib/bgx-seasons-ai/cookies
+Restart=always
+RestartSec=5
+TimeoutStopSec=15
+Slice=bgx-train.slice
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/bgx-seasons-ai
+LimitNOFILE=65535
+OOMScoreAdjust=500
+
+[Install]
+WantedBy=multi-user.target
+

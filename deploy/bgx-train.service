@@ -1,0 +1,31 @@
+[Unit]
+Description=BGX training server (seasons AI, port 8791)
+After=network.target
+
+[Service]
+Type=simple
+User=bgx
+Group=bgx
+WorkingDirectory=/opt/bgx/app
+Environment=NODE_ENV=production
+Environment=PORT=8791
+Environment=HOST=127.0.0.1
+Environment=DB_PATH=/var/lib/bgx-train/bgx.db
+Environment=PUBLIC_BASE_PATH=/
+Environment=COOKIE_SECURE=0
+ExecStart=/usr/local/bin/node apps/server/dist/index.js
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=10
+Slice=bgx-train.slice
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/bgx-train
+LimitNOFILE=65535
+OOMScoreAdjust=500
+
+[Install]
+WantedBy=multi-user.target
+
