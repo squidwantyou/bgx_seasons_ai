@@ -1,0 +1,401 @@
+/**
+ * view-only 候选生成器。
+ *
+ * 输入只有 `SeasonsGameView`（引擎已按座位裁剪），不接触权威 state。
+ * 输出顺序稳定：canonical JSON 排序 + 去重 + 上限 200。
+ * P1 覆盖：轮抽、组牌、选骰、结束回合、11 种 pendingChoice 的最小合法应答。
+ */
+import { CARD_BY_ID } from '@bgx/seasons/server/cards/base';
+import {
+  ELEMENTS,
+  type ChoiceValue,
+  type Element,
+  type SeasonsAction,
+  type SeasonsCardView,
+  type SeasonsGameView,
+  type SeasonsPendingChoiceView,
+} from '@bgx/seasons/protocol/seasons';
+import { AppError, UnknownChoiceError } from '../errors.js';
+
+export const MAX_CANDIDATES = 200;
+
+type UnknownRecord = Record<string, unknown>;
+
+function isRecord(value: unknown): value is UnknownRecord {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function asNumber(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function asCards(value: unknown): SeasonsCardView[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (item): item is SeasonsCardView =>
+      isRecord(item) && typeof item['u'] === 'number' && typeof item['i'] === 'number',
+  );
+}
+
+function asElements(value: unknown): Element[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is Element => typeof item === 'string' && ELEMENTS.includes(item as Element));
+}
+
+/** 键排序后的 JSON，用于稳定排序与去重。 */
+export function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  const record = value as UnknownRecord;
+  const entries = Object.entries(record)
+    .filter(([, item]) => item !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${stableStringify(item)}`).join(',')}}`;
+}
+
+function dedupeAndSort(actions: SeasonsAction[]): SeasonsAction[] {
+  const seen = new Set<string>();
+  const unique: SeasonsAction[] = [];
+  for (const action of actions) {
+    const key = stableStringify(action);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(action);
+  }
+  unique.sort((a, b) => {
+    const left = stableStringify(a);
+    const right = stableStringify(b);
+    return left < right ? -1 : left > right ? 1 : 0;
+  });
+  return unique.slice(0, MAX_CANDIDATES);
+}
+
+function resolveChoice(choice: unknown): SeasonsAction {
+  return { type: 'resolve-choice', choice: choice as ChoiceValue };
+}
+
+function emptyAllocation(): Record<Element, number> {
+  return { water: 0, air: 0, fire: 0, earth: 0 };
+}
+
+/**
+ * 按固定元素顺序凑出 total 个能量。
+ * caps 为每种元素的上限；凑不满返回 null（宁可不生成，也不发非法动作）。
+ */
+function allocate(
+  total: number,
+  caps: Partial<Record<Element, number>>,
+): Record<Element, number> | null {
+  if (!Number.isInteger(total) || total < 0) return null;
+  const allocation = emptyAllocation();
+  let left = total;
+  for (const element of ELEMENTS) {
+    const cap = Math.max(0, Math.floor(caps[element] ?? 0));
+    const take = Math.min(left, cap);
+    allocation[element] = take;
+    left -= take;
+  }
+  return left === 0 ? allocation : null;
+}
+
+/** 用当前储备能量作为支付上限。 */
+function reserveCaps(view: SeasonsGameView, seat: number): Partial<Record<Element, number>> {
+  const energies = view.players[seat]?.energies;
+  if (!energies) return {};
+  return {
+    water: energies.water,
+    air: energies.air,
+    fire: energies.fire,
+    earth: energies.earth,
+  };
+}
+
+function allocationCap(
+  options: UnknownRecord,
+  fallback: Partial<Record<Element, number>>,
+): Partial<Record<Element, number>> {
+  const max = options['maxPerElement'];
+  if (!isRecord(max)) return fallback;
+  const caps: Partial<Record<Element, number>> = {};
+  for (const element of ELEMENTS) {
+    const value = max[element];
+    if (typeof value === 'number') caps[element] = value;
+  }
+  return caps;
+}
+
+function choiceCandidates(
+  view: SeasonsGameView,
+  seat: number,
+  pending: SeasonsPendingChoiceView,
+): SeasonsAction[] {
+  const options = pending.options;
+  switch (pending.kind) {
+    case 'element_alloc': {
+      const amount = Math.floor(asNumber(options['amount'], 0));
+      const payMode = options['mode'] === 'pay';
+      const caps = allocationCap(options, payMode ? reserveCaps(view, seat) : {});
+      if (!payMode) {
+        for (const element of ELEMENTS) {
+          if (caps[element] === undefined) caps[element] = amount;
+        }
+      }
+      const allocation = allocate(amount, caps);
+      if (!allocation) {
+        throw new AppError('ERR_NO_CANDIDATES', 'element_alloc 无法凑出合法分配', {
+          key: pending.key,
+          amount,
+          caps,
+        });
+      }
+      return [resolveChoice(allocation)];
+    }
+
+    case 'card_list': {
+      const cards = asCards(options['cards']);
+      if (cards.length === 0) {
+        throw new AppError('ERR_NO_CANDIDATES', 'card_list 缺少可选牌', { key: pending.key });
+      }
+      if (options['orderOnly'] === true) {
+        return [resolveChoice(cards.map((card) => card.u))];
+      }
+      const keep = Math.max(1, Math.floor(asNumber(options['keep'], 1)));
+      const picked = cards.slice(0, keep);
+      if (picked.length < keep) {
+        throw new AppError('ERR_NO_CANDIDATES', 'card_list 候选牌不足 keep 数量', {
+          key: pending.key,
+          cards: cards.length,
+          keep,
+        });
+      }
+      return [resolveChoice(picked.map((card) => card.u))];
+    }
+
+    case 'card_pick': {
+      const cards = asCards(options['cards']);
+      if (cards.length > 0) {
+        return cards.slice(0, 20).map((card) => resolveChoice({ uid: card.u }));
+      }
+      const played = view.players[seat]?.played ?? [];
+      if (played.length > 0) {
+        return played.slice(0, 20).map((card) => resolveChoice({ uid: card.u }));
+      }
+      throw new AppError('ERR_NO_CANDIDATES', 'card_pick 没有可选的牌', { key: pending.key });
+    }
+
+    case 'multi_player_pick': {
+      const cards = asCards(options['cards']);
+      const uids =
+        cards.length > 0
+          ? cards.map((card) => card.u)
+          : (view.players[seat]?.played ?? []).map((card) => card.u);
+      if (uids.length === 0) {
+        throw new AppError('ERR_NO_CANDIDATES', 'multi_player_pick 没有可选目标', {
+          key: pending.key,
+        });
+      }
+      return uids.slice(0, 20).map((uid) => resolveChoice({ uid }));
+    }
+
+    case 'month_advance': {
+      return [1, 2, 3].map((steps) => resolveChoice({ direction: 'forward', steps }));
+    }
+
+    case 'element_pick': {
+      const declared = asElements(options['elements']);
+      const remaining = ELEMENTS.filter((element) => (view.players[seat]?.energies[element] ?? 0) > 0);
+      const elements = declared.length > 0 ? declared : remaining;
+      if (elements.length === 0) {
+        throw new AppError('ERR_NO_CANDIDATES', 'element_pick 没有可支付元素', { key: pending.key });
+      }
+      return elements.map((element) => resolveChoice({ element }));
+    }
+
+    case 'element_multi': {
+      const raw = options['elements'];
+      let elements: Element[] = [];
+      if (Array.isArray(raw)) {
+        elements = raw
+          .map((item) => (isRecord(item) ? item['element'] : item))
+          .filter((item): item is Element => typeof item === 'string' && ELEMENTS.includes(item as Element));
+      }
+      if (elements.length === 0) {
+        elements = ELEMENTS.filter((element) => (view.players[seat]?.energies[element] ?? 0) > 0);
+      }
+      if (elements.length === 0) {
+        throw new AppError('ERR_NO_CANDIDATES', 'element_multi 没有可支付元素', { key: pending.key });
+      }
+      return [resolveChoice(elements)];
+    }
+
+    case 'sacrifice_cards': {
+      const cards = asCards(options['cards']);
+      const played = view.players[seat]?.played ?? [];
+      const pool = cards.length > 0 ? cards : played;
+      if (pending.key === 'dragon_skull') {
+        if (pool.length < 3) throw new AppError('ERR_NO_CANDIDATES', '巨龙骸骨需要 3 张场牌');
+        return [
+          resolveChoice([pool[0]?.u, pool[1]?.u, pool[2]?.u]),
+          resolveChoice({ uids: [pool[0]?.u, pool[1]?.u, pool[2]?.u] }),
+        ];
+      }
+      const uid = pool[0]?.u;
+      if (uid === undefined) {
+        throw new AppError('ERR_NO_CANDIDATES', 'sacrifice_cards 没有可牺牲的牌', {
+          key: pending.key,
+        });
+      }
+      return [resolveChoice({ uid })];
+    }
+
+    case 'branch': {
+      const branches = Array.isArray(options['branches']) ? options['branches'] : [];
+      const ids = branches
+        .filter((item): item is UnknownRecord => isRecord(item) && typeof item['id'] === 'string')
+        .filter((item) => item['enabled'] !== false)
+        .map((item) => String(item['id']));
+      if (ids.length === 0) {
+        throw new UnknownChoiceError('branch 没有可用选项', { key: pending.key });
+      }
+      return ids.slice(0, 20).map((id) => resolveChoice({ id }));
+    }
+
+    case 'energy_discard': {
+      const amount = Math.floor(asNumber(options['amount'], 0));
+      const available = options['available'];
+      const caps = isRecord(available)
+        ? Object.fromEntries(
+            ELEMENTS.map((element) => [
+              element,
+              typeof available[element] === 'number' ? available[element] : 0,
+            ]),
+          )
+        : reserveCaps(view, seat);
+      const allocation = allocate(amount, caps);
+      if (!allocation) {
+        throw new AppError('ERR_NO_CANDIDATES', 'energy_discard 无法凑出弃置数量', {
+          key: pending.key,
+          amount,
+          caps,
+        });
+      }
+      return [resolveChoice(allocation)];
+    }
+
+    case 'energy_swap': {
+      const total = Math.floor(asNumber(options['total'], view.players[seat]?.maxEnergy ?? 0));
+      const current = isRecord(options['current']) ? options['current'] : reserveCaps(view, seat);
+      const incoming = isRecord(options['incoming']) ? options['incoming'] : {};
+      const caps: Partial<Record<Element, number>> = {};
+      for (const element of ELEMENTS) {
+        const now = typeof current[element] === 'number' ? current[element] : 0;
+        const add = typeof incoming[element] === 'number' ? incoming[element] : 0;
+        caps[element] = now + add;
+      }
+      const keep = allocate(total, caps);
+      if (!keep) {
+        throw new AppError('ERR_NO_CANDIDATES', 'energy_swap 无法保留合法数量', {
+          key: pending.key,
+          total,
+          caps,
+        });
+      }
+      return [resolveChoice(keep)];
+    }
+
+    default:
+      throw new UnknownChoiceError(`未知的 pendingChoice kind：${pending.kind}`, {
+        kind: pending.kind,
+        key: pending.key,
+      });
+  }
+}
+
+function draftCandidates(view: SeasonsGameView, seat: number): SeasonsAction[] {
+  const hand = view.players[seat]?.draftHand;
+  if (hand === null || hand === undefined || hand.length === 0) {
+    throw new AppError('ERR_NO_CANDIDATES', '轮抽手牌为空', { seat, phase: view.phase });
+  }
+  return hand.map((card) => ({ type: 'draft-pick', cardUid: card.u }));
+}
+
+function combinations(n: number, k: number): number[][] {
+  const out: number[][] = [];
+  const current: number[] = [];
+  const walk = (start: number): void => {
+    if (current.length === k) {
+      out.push([...current]);
+      return;
+    }
+    for (let i = start; i <= n - (k - current.length); i += 1) {
+      current.push(i);
+      walk(i + 1);
+      current.pop();
+    }
+  };
+  walk(0);
+  return out;
+}
+
+function organizeCandidates(view: SeasonsGameView, seat: number): SeasonsAction[] {
+  const player = view.players[seat];
+  if (!player) throw new AppError('ERR_NO_CANDIDATES', '座位不存在', { seat });
+  const first = player.organizeYear1 === null || player.organizeYear1 === undefined;
+  const pool = first ? player.drafted : player.organizeRemaining;
+  if (pool === null || pool === undefined || pool.length < 3) {
+    throw new AppError('ERR_NO_CANDIDATES', '组牌候选不足 3 张', {
+      seat,
+      first,
+      pool: pool?.length ?? null,
+    });
+  }
+  let combos = combinations(pool.length, 3);
+  if (combos.length > MAX_CANDIDATES) {
+    // SPEC §7.4：超限时按牌面分预筛，再按 uid 稳定排序
+    const scored = combos.map((indices) => {
+      const points = indices.reduce((sum, index) => {
+        const card = pool[index];
+        return sum + (card ? (CARD_BY_ID.get(card.i)?.points ?? 0) : 0);
+      }, 0);
+      return { indices, points };
+    });
+    scored.sort((a, b) => b.points - a.points);
+    combos = scored.slice(0, MAX_CANDIDATES).map((item) => item.indices);
+  }
+  return combos.map((indices): SeasonsAction => {
+    const a = pool[indices[0] as number]?.u;
+    const b = pool[indices[1] as number]?.u;
+    const c = pool[indices[2] as number]?.u;
+    if (a === undefined || b === undefined || c === undefined) {
+      throw new AppError('ERR_NO_CANDIDATES', '组牌组合越界', { seat, indices });
+    }
+    return { type: 'organize', cardUids: [a, b, c] };
+  });
+}
+
+function diceCandidates(view: SeasonsGameView): SeasonsAction[] {
+  const actions: SeasonsAction[] = [];
+  view.dice.forEach((die, index) => {
+    if (die.pickedBy === null) actions.push({ type: 'draft-dice', dieIndex: index });
+  });
+  return actions;
+}
+
+export function generateCandidates(view: SeasonsGameView, seat: number): SeasonsAction[] {
+  if (view.phase === 'ended') return [];
+  let actions: SeasonsAction[];
+  if (view.pendingChoice) {
+    actions = choiceCandidates(view, seat, view.pendingChoice);
+  } else if (view.phase === 'draft') {
+    actions = draftCandidates(view, seat);
+  } else if (view.phase === 'organize') {
+    actions = organizeCandidates(view, seat);
+  } else if (view.turnOwner === null) {
+    actions = diceCandidates(view);
+  } else if (view.turnOwner === seat) {
+    actions = [{ type: 'end-turn' }];
+  } else {
+    actions = [];
+  }
+  return dedupeAndSort(actions);
+}

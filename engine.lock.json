@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "game": "seasons",
+  "packageVersion": "0.1.0",
+  "commit": "5e36259aa4d20fc6c569b4eb73c33d9ab19b304e",
+  "engineSha256": "1c30479737d9836f6f20696d90d1f3c5524f876ad0b21df08287d32dcfcd025c",
+  "protocolSha256": "b1f8156636b1b70d68ec98196bbdd9488521d82c5ed3791972002e4c87ecd674",
+  "distTreeSha256": "84a0b3df632c73d3ffaba681c7096136e56b0343fb7e74025f9705ed1fe17ade",
+  "lockedAt": "2026-12-05T08:54:34.919Z"
+}

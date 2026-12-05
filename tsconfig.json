@@ -1,0 +1,31 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "types": ["node"],
+
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitReturns": true,
+    "useUnknownInCatchVariables": true,
+    "forceConsistentCasingInFileNames": true,
+
+    "noEmit": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "baseUrl": ".",
+    "paths": {
+      "@bgx/seasons": ["../bgx_seasons/dist/server/index.d.ts"],
+      "@bgx/seasons/*": ["../bgx_seasons/dist/*.d.ts"],
+      "@bgx/game-kit/*": ["../boardgamex/packages/game-kit/dist/*.d.ts"],
+      "@bgx/protocol": ["../boardgamex/packages/protocol/dist/index.d.ts"],
+      "@bgx/protocol/*": ["../boardgamex/packages/protocol/dist/*.d.ts"]
+    }
+  },
+  "include": ["src/**/*.ts", "scripts/**/*.ts", "test/**/*.ts", "vitest.config.ts"]
+}

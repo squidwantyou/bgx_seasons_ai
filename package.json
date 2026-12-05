@@ -1,0 +1,32 @@
+{
+  "name": "bgx-seasons-ai",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "BGX 四季物语 AI：A2 进程内自对弈训练 + A1 真协议 socket 对局验证",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check:engine": "tsx --tsconfig tsconfig.runtime.json scripts/check-engine.ts",
+    "check:engine:write": "tsx --tsconfig tsconfig.runtime.json scripts/check-engine.ts --write",
+    "smoke": "tsx --tsconfig tsconfig.runtime.json scripts/smoke.ts",
+    "a2": "tsx --tsconfig tsconfig.runtime.json scripts/a2.ts"
+  },
+  "dependencies": {
+    "@bgx/game-kit": "link:../boardgamex/packages/game-kit",
+    "@bgx/protocol": "link:../boardgamex/packages/protocol",
+    "@bgx/seasons": "link:../bgx_seasons",
+    "socket.io-client": "^4.8.1",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.5",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

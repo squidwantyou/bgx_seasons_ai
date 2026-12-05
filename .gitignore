@@ -1,0 +1,29 @@
+# 依赖与构建产物
+node_modules/
+dist/
+
+# 运行时数据：账号、cookie、训练 DB、日志、检查点
+data/
+logs/
+accounts/
+cookies/
+checkpoints/
+*.db
+*.db-wal
+*.db-shm
+*.log
+
+# 本地配置（含账号/密码）
+.env
+.env.*
+arena.env
+
+# 编辑器 / 系统
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# 测试临时目录
+.tmp/
+coverage/

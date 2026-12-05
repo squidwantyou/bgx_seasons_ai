@@ -1,0 +1,59 @@
+# bgx-seasons-ai
+
+在 BGX 上对局的**四季 AI**。**独立于 BGX 仓库**，不修改 `boardgamex` / `bgx_seasons`。
+
+当前状态：**P0 脚手架 + P1 A2 最小循环已完成**（2026-12-05）。
+
+- 技术方案：A3 = A2 进程内批量自对弈训练 + A1 真协议 socket 对局验证，共用 view-only 策略与候选生成。
+- 首个目标：二人四季（seasons 2p），8 bots / 4 局并发。
+- 训练隔离：独立训练 server `127.0.0.1:8791`、独立 DB `/var/lib/bgx-train/bgx.db`、独立 cgroup `bgx-train.slice`。
+- 不做：修改 BGX、给四季加完整 `legalActions`、LLM/神经网络、浏览器自动化、在线学习。
+
+完整技术选型、架构、开发规范、测试要求、P0–P9 路线图、验收清单和协议速查：
+
+**完整规范：[docs/SPEC.md](docs/SPEC.md)**
+
+工作日志：[`docs/WORKLOG.md`](docs/WORKLOG.md)
+
+---
+
+## 快速开始
+
+依赖同级仓库 `../bgx_seasons` 与 `../boardgamex`（pnpm `link:` 引用，只读）。
+
+```bash
+cd /home/squid/DSH_workspace/bgx-seasons-ai
+pnpm install
+pnpm typecheck && pnpm test
+pnpm check:engine   # 引擎指纹锁校验
+pnpm smoke          # 最小冒烟
+pnpm a2 --games 1000 --seed a2 --out data/a2-1000.json
+```
+
+- `src/engine/a2.ts`：单局 A2 主循环（view-only 决策，非法动作直接抛错）。
+- `src/policy/candidates.ts`：view → 合法候选（上限 200，canonical 排序）。
+- `src/contract/engine-lock.ts`：引擎 dist 指纹；上游任何变化都 fail closed。
+- `scripts/a2-coverage.ts`：统计自对弈实际触发的 `pendingChoice` / 动作类型。
+
+## 设计要点
+
+- **A2** 直接 import `@bgx/seasons` 的公开 `seasons` 引擎，用 `seasons.view(state, seat, true)` 生成与服务器同源的 view。
+- **A1** 用 fetch + `socket.io-client`，走真实 HTTP/Socket.IO，private 房，8 bots / 4 房。
+- A1/A2 共用 `SeasonsPolicy` 和 `CandidateGenerator`；参数是不可变 JSON 快照 + `current` 指针，每局开始前加载。
+- v1 不做前瞻搜索（A1 无法本地模拟）；策略是 view-only 加权启发式，用进化式自对弈调参。
+- 引擎/view 漂移必须 fail closed；未知 `pendingChoice.kind` 不随机，abort + 告警。
+- 任何训练都不碰生产 BGX 进程/DB；训练局 private，不写生产库。
+
+## 安全边界
+
+- 不修改 `/home/squid/DSH_workspace/boardgamex` 与 `/home/squid/DSH_workspace/bgx_seasons` 的源码。
+- 不把账号、cookie、训练 DB、日志提交进 git。
+- 训练 server 只绑 `127.0.0.1`；资源上限由 cgroup 强制。
+- 不主动发聊天；不对真人做自动匹配。
+
+## 新 session 开工
+
+1. 先读 [`docs/SPEC.md`](docs/SPEC.md) 和 [`docs/WORKLOG.md`](docs/WORKLOG.md)。
+2. 检查上游仓库没有本项目的改动。
+3. 确认生产 `bgx.service` 健康。
+4. 按 SPEC 的 P0 开始；每阶段结束更新 WORKLOG。
