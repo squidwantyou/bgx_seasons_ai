@@ -40,6 +40,7 @@ pnpm arena --minutes 30 --seed soak --out-dir data/soak       # 4 房常驻循�
 pnpm soak:report --metrics data/soak/metrics.jsonl            # 汇总 RSS/非法/生产延迟/DB 增长
 pnpm genome3                                        # Genome v3 注册表（2699 基因）；--json / --out 导出
 pnpm warmstart --games 10000 --seed-base 1 --out-dir data/warmstart  # Stage 0 warm start + 验证
+pnpm verify:champion --champion data/evolve-v3/champion.json --games 1000 --seed-base 200000  # 复验 champion
 ```
 
 - `src/engine/a2.ts`：单局 A2 主循环（view-only 决策，非法动作直接抛错）。
@@ -49,6 +50,7 @@ pnpm warmstart --games 10000 --seed-base 1 --out-dir data/warmstart  # Stage 0 w
 - `src/policy/features.ts` + `heuristic.ts`：view-only 加权启发式（heuristic-v1），所有特征折算为终局得分；`greedy.ts` 是只看出牌的 baseline。
 - `src/policy/schema3.ts` + `features-v3.ts` + `heuristic-v3.ts`：2699 基因注册表与 v3 打分适配层（cardTime 12 季、macro 9 动作组、pair 低秩）；默认 genome 与 v1 逐候选/逐局零交互等价，已由 `test/zero-interaction.test.ts` 覆盖，尚未接 A2/A1 默认路径。
 - `src/policy/warmstart.ts` + `scripts/warmstart.ts`：Stage 0 warm start，用 heuristic-v1 对 random/greedy 跑训练 seed，按“牌×季节”最终分差的 shrink 估计初始化 cardTime/timeBias（macro/pair 置 0）；10k 局单进程 **919s**、峰值 RSS **158MB**、729,367 条观测；warm genome `3804928f6468334c` 在 1000 局验证集 **88.4%**（默认 genome 86.7%），random 91.2%、greedy 85.6%。
+- `scripts/evolve-v3.ts` + `src/evo/evolve-v3.ts`：Stage A–E 分阶段进化（A base 317 / B 牌残差+timeBias 297 / C cardTime 1140 / D macro 90 / E pair 1140；32 个体、64 局/代、每代原子 checkpoint）。10 小时全量结果：A 96.1%、B 95.5% 回滚、C 95.9%、D 96.0%、E 96.0%；最终 champion `e816f55f0506f071` 验证 **96.0%**（random 96.8%、greedy 95.2%）。
 - `scripts/evaluate.ts`：heuristic 对 random/greedy 的 1000 局评估（座位交替、决策耗时 p50/p95/p99）。P4 实测：对 random **91.05%**、对 greedy **81.6%**，决策 p95 **0.016ms**。
 - `src/a1/`：账号注册/登录 + cookie jar（600）、HTTP + Socket.IO、建房/加入/开局/join、行动门控、actionId 幂等重发、错误重试、断线重连、watchdog、4 房并发调度。P6 实测：训练服 20 局 **0 失败 / 0 非法**、40s；强制断线 1 次后继续；watchdog 能在 5s 无 view 后 abort。
 - `src/policy/decide.ts`：A1 与 parity 共用的 `decideAction`（候选生成 + 剔除非法 + 策略决策 + 动作必须在候选内）。

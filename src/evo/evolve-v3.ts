@@ -399,6 +399,11 @@ function rssMb(): number {
   return Math.round(process.memoryUsage().rss / 1024 / 1024);
 }
 
+function maybeGc(): void {
+  const gc = (globalThis as { gc?: () => void }).gc;
+  if (typeof gc === 'function') gc();
+}
+
 function evaluatePopulation(
   population: readonly GenomeV3[],
   games: number,
@@ -407,15 +412,18 @@ function evaluatePopulation(
 ): V3ScoredGenome[] {
   const scored: V3ScoredGenome[] = [];
   for (const genome of population) {
-    const score = evaluateGenomeV3(genome, { games, seedBase, computeHashes: false, maxSteps: 5000 });
+    const score = evaluateGenomeV3(genome, { games, seedBase, computeHashes: false, maxSteps: 1000 });
     scored.push({ genome, score, fitness: fitnessOf(score, genome.params, reg) });
+    maybeGc();
   }
   scored.sort((left, right) => right.fitness - left.fitness);
   return scored;
 }
 
 function validate(genome: GenomeV3, options: V3EvolutionOptions, games: number, seedBase: number): GenomeScore {
-  return evaluateGenomeV3(genome, { games, seedBase, computeHashes: false, maxSteps: 5000 });
+  const score = evaluateGenomeV3(genome, { games, seedBase, computeHashes: false, maxSteps: 1000 });
+  maybeGc();
+  return score;
 }
 
 function checkpointPathOf(outDir: string): string {

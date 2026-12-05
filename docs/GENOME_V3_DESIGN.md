@@ -304,7 +304,7 @@ fitness = winRate + 0.005 * avgMargin
 5. **验证不退化**：每段 champion 的验证 winRate 不低于上一段；测试集只在最后看一次。
 6. **性能**：单次决策 p95 < 50ms（macro O(1)，pair O(上下文×8)）。
 
-**实现进度（2026-12-05）**：schema 3 注册表（`src/policy/schema3.ts`）已落地；`src/policy/features-v3.ts` 适配层与 `test/zero-interaction.test.ts` 已通过（默认 genome 与 v1 在 >500 个真实候选上逐项一致，4 个 seed 的对局 trace/state hash 完全一致）；**Stage 0 warm start 已完成**（10k 局、warm genome 验证 88.4% vs 默认 86.7%，见 §7）；尚未接 A2/A1 默认路径，未开始 Stage A。
+**实现进度（2026-12-06）**：schema 3 注册表（`src/policy/schema3.ts`）已落地；`src/policy/features-v3.ts` 适配层与 `test/zero-interaction.test.ts` 已通过（默认 genome 与 v1 在 >500 个真实候选上逐项一致，4 个 seed 的对局 trace/state hash 完全一致）；**Stage 0 warm start 已完成**（10k 局、warm genome 验证 88.4% vs 默认 86.7%，见 §7）；**Stage A–E 已完成**（2026-12-05 20:10 → 2026-12-06 07:22，32×64/代，合计 40,830s）：A accepted 96.1%（baseline 88.4%）、B rejected 95.5%、C accepted 95.9%、D accepted 96.0%、E accepted 96.0%；最终 champion `e816f55f0506f071`，1000 局验证 **96.0%**（random 96.8%、greedy 95.2%、avgMargin 80.31），0 失败。已用新引擎 `d0b304c` 复验 1000 局，逐项一致。适配层仍未接 A2/A1 默认路径。
 
 ## 10. 已定与待定
 

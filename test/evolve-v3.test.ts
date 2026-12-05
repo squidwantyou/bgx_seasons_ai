@@ -75,7 +75,7 @@ describe('genome v3 evolution', () => {
     expect(existsSync(join(outDir, 'stages', 'B.json'))).toBe(true);
     expect(existsSync(join(outDir, 'champion.json'))).toBe(true);
     const stageA = JSON.parse(readFileSync(join(outDir, 'stages', 'A.json'), 'utf8')) as {
-      candidateId: string;
+      candidate: { id: string };
       accepted: boolean;
     };
     expect(stageA.candidate.id).toHaveLength(16);

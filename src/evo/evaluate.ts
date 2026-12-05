@@ -4,6 +4,7 @@
  * 训练与验证使用不同 seedBase（SPEC：训练 1..100000，验证 200000..299999），
  * 调用方负责保证两个集合不重叠。
  */
+import { AppError } from '../errors.js';
 import { runA2Game } from '../engine/a2.js';
 import { GreedyPolicy } from '../policy/greedy.js';
 import { HeuristicPolicy } from '../policy/heuristic.js';
@@ -26,6 +27,7 @@ export interface OpponentScore {
   readonly wins: number;
   readonly losses: number;
   readonly draws: number;
+  readonly failures: number;
   readonly winRate: number;
 }
 
@@ -34,6 +36,7 @@ export interface GenomeScore {
   readonly wins: number;
   readonly losses: number;
   readonly draws: number;
+  readonly failures: number;
   readonly winRate: number;
   readonly avgMargin: number;
   readonly byOpponent: Readonly<Record<OpponentName, OpponentScore>>;
@@ -48,11 +51,11 @@ export function defaultOpponents(): readonly OpponentSpec[] {
   ];
 }
 
-function emptyScore(): { games: number; wins: number; losses: number; draws: number } {
-  return { games: 0, wins: 0, losses: 0, draws: 0 };
+function emptyScore(): { games: number; wins: number; losses: number; draws: number; failures: number } {
+  return { games: 0, wins: 0, losses: 0, draws: 0, failures: 0 };
 }
 
-function withRate(score: { games: number; wins: number; losses: number; draws: number }): OpponentScore {
+function withRate(score: { games: number; wins: number; losses: number; draws: number; failures: number }): OpponentScore {
   return { ...score, winRate: score.games === 0 ? 0 : score.wins / score.games };
 }
 
@@ -74,27 +77,42 @@ function evaluatePolicy(
   const opponents = options.opponents ?? defaultOpponents();
   const pairs = Math.ceil(options.games / (2 * opponents.length));
   const totals = emptyScore();
-  const byOpponent = {} as Record<OpponentName, { games: number; wins: number; losses: number; draws: number }>;
+  const byOpponent = {} as Record<OpponentName, { games: number; wins: number; losses: number; draws: number; failures: number }>;
   for (const opponent of opponents) byOpponent[opponent.name] = emptyScore();
   let marginSum = 0;
+  let failures = 0;
 
   for (let pair = 0; pair < pairs; pair += 1) {
     for (const opponent of opponents) {
       for (const focusSeat of [0, 1] as const) {
         const seed = String(options.seedBase + pair);
-        const result = runA2Game({
-          seed,
-          policy,
-          params,
-          opponent: opponent.policy,
-          opponentParams: defaultParams(),
-          focusSeat,
-          maxSteps: options.maxSteps ?? 5000,
-          computeHashes: options.computeHashes ?? true,
-        });
         const bucket = byOpponent[opponent.name];
         bucket.games += 1;
         totals.games += 1;
+        let result;
+        try {
+          result = runA2Game({
+            seed,
+            policy,
+            params,
+            opponent: opponent.policy,
+            opponentParams: defaultParams(),
+            focusSeat,
+            maxSteps: options.maxSteps ?? 5000,
+            computeHashes: options.computeHashes ?? true,
+          });
+        } catch (error) {
+          if (error instanceof AppError && error.code === 'ERR_STEP_LIMIT') {
+            failures += 1;
+            bucket.failures += 1;
+            bucket.losses += 1;
+            totals.failures += 1;
+            totals.losses += 1;
+            marginSum -= 200;
+            continue;
+          }
+          throw error;
+        }
         if (result.draw) {
           bucket.draws += 1;
           totals.draws += 1;
@@ -116,6 +134,7 @@ function evaluatePolicy(
   const avgMargin = totals.games === 0 ? 0 : marginSum / totals.games;
   return {
     ...totals,
+    failures,
     winRate,
     avgMargin,
     byOpponent: {
