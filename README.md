@@ -2,7 +2,7 @@
 
 在 BGX 上对局的**四季 AI**。**独立于 BGX 仓库**，不修改 `boardgamex` / `bgx_seasons`。
 
-当前状态：**P0 脚手架 + P1 A2 主循环 + P2 普通动作 + P3 完整动作/选择已完成**（2026-12-05）。
+当前状态：**P0 脚手架 + P1 A2 主循环 + P2 普通动作 + P3 完整动作/选择 + P4 启发式策略 v1 已完成**（2026-12-05）。
 
 - 技术方案：A3 = A2 进程内批量自对弈训练 + A1 真协议 socket 对局验证，共用 view-only 策略与候选生成。
 - 首个目标：二人四季（seasons 2p），8 bots / 4 局并发。
@@ -28,12 +28,15 @@ pnpm typecheck && pnpm test
 pnpm check:engine   # 引擎指纹锁校验
 pnpm smoke          # 最小冒烟
 pnpm a2 --games 1000 --seed a2 --out data/a2-1000.json
+pnpm evaluate --games 1000 --seed p4 --opponent random --out data/eval-random.json
 ```
 
 - `src/engine/a2.ts`：单局 A2 主循环（view-only 决策，非法动作直接抛错）。
 - `src/policy/candidates.ts`：view → 合法候选（轮抽/组牌/选骰/召唤/激活/转换/徽章/结束回合 + 11 种 pendingChoice；上限 200，canonical 排序；未知 kind fail closed）。
 - `src/contract/engine-lock.ts`：引擎 dist 指纹；上游任何变化都 fail closed。
 - `scripts/a2-coverage.ts`：统计自对弈实际触发的 `pendingChoice` / key / 动作类型（自然对局覆盖 9/11 种 choice，11/11 由 golden 测试覆盖）。
+- `src/policy/features.ts` + `heuristic.ts`：view-only 加权启发式（heuristic-v1），所有特征折算为终局得分；`greedy.ts` 是只看出牌的 baseline。
+- `scripts/evaluate.ts`：heuristic 对 random/greedy 的 1000 局评估（座位交替、决策耗时 p50/p95/p99）。P4 实测：对 random **91.05%**、对 greedy **81.6%**，决策 p95 **0.016ms**。
 
 ## 设计要点
 

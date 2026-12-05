@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 /**
  * 策略参数（SPEC §7.6 的 v1 初始值）。
  *
@@ -48,4 +50,39 @@ export function defaultParams(): SeasonsParams {
     weights: DEFAULT_WEIGHTS,
     thresholds: { minSummonScore: 0, endTurnBias: 0 },
   };
+}
+
+
+const weightSchema = z.number().finite().min(-3).max(3);
+
+/** 参数文件的运行时校验；进化产生的参数也必须过这一关。 */
+export const seasonsParamsSchema = z
+  .object({
+    schema: z.literal(1),
+    game: z.literal('seasons'),
+    players: z.literal(2),
+    policy: z.string().min(1).max(64),
+    weights: z
+      .object({
+        cardPoints: weightSchema,
+        crystal: weightSchema,
+        energy: weightSchema,
+        gauge: weightSchema,
+        hand: weightSchema,
+        tempo: weightSchema,
+        badge: weightSchema,
+        risk: weightSchema,
+      })
+      .strict(),
+    thresholds: z
+      .object({
+        minSummonScore: z.number().finite(),
+        endTurnBias: z.number().finite(),
+      })
+      .strict(),
+  })
+  .strict();
+
+export function parseParams(value: unknown): SeasonsParams {
+  return seasonsParamsSchema.parse(value);
 }

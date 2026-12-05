@@ -14,7 +14,8 @@
     "check:engine": "tsx --tsconfig tsconfig.runtime.json scripts/check-engine.ts",
     "check:engine:write": "tsx --tsconfig tsconfig.runtime.json scripts/check-engine.ts --write",
     "smoke": "tsx --tsconfig tsconfig.runtime.json scripts/smoke.ts",
-    "a2": "tsx --tsconfig tsconfig.runtime.json scripts/a2.ts"
+    "a2": "tsx --tsconfig tsconfig.runtime.json scripts/a2.ts",
+    "evaluate": "tsx --tsconfig tsconfig.runtime.json scripts/evaluate.ts"
   },
   "dependencies": {
     "@bgx/game-kit": "link:../boardgamex/packages/game-kit",
