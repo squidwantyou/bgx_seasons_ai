@@ -300,6 +300,8 @@ fitness = winRate + 0.005 * avgMargin
 5. **验证不退化**：每段 champion 的验证 winRate 不低于上一段；测试集只在最后看一次。
 6. **性能**：单次决策 p95 < 50ms（macro O(1)，pair O(上下文×8)）。
 
+**实现进度（2026-12-05）**：schema 3 注册表（`src/policy/schema3.ts`）已落地；`src/policy/features-v3.ts` 适配层与 `test/zero-interaction.test.ts` 已通过（默认 genome 与 v1 在 >500 个真实候选上逐项一致，4 个 seed 的对局 trace/state hash 完全一致）；尚未接 A2/A1 默认路径，也未开始 Stage 0 warm start。
+
 ## 10. 已定与待定
 
 已按用户要求定下：
