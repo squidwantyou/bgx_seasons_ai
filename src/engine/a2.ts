@@ -131,6 +131,8 @@ export function runA2Game(options: A2RunOptions): A2GameResult {
         actor,
         action: decision.action,
         phase: state.phase,
+        pending: view.pendingChoice ?? null,
+        hand: view.players[actor]?.hand ?? null,
       });
     }
     trace.push({ seat: actor, action: decision.action });

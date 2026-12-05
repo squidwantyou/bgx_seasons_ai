@@ -1,0 +1,756 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`候选生成 > draft 候选：每张手牌一个 draft-pick（golden） 1`] = `
+[
+  {
+    "cardUid": 12,
+    "type": "draft-pick",
+  },
+  {
+    "cardUid": 19,
+    "type": "draft-pick",
+  },
+  {
+    "cardUid": 40,
+    "type": "draft-pick",
+  },
+  {
+    "cardUid": 41,
+    "type": "draft-pick",
+  },
+  {
+    "cardUid": 47,
+    "type": "draft-pick",
+  },
+  {
+    "cardUid": 65,
+    "type": "draft-pick",
+  },
+  {
+    "cardUid": 75,
+    "type": "draft-pick",
+  },
+  {
+    "cardUid": 79,
+    "type": "draft-pick",
+  },
+  {
+    "cardUid": 81,
+    "type": "draft-pick",
+  },
+]
+`;
+
+exports[`候选生成 > organize 候选：C(9,3) 且全部 3 张（golden） 1`] = `
+[
+  {
+    "cardUids": [
+      14,
+      3,
+      37,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      14,
+      3,
+      49,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      14,
+      3,
+      56,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      14,
+      3,
+      58,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      14,
+      3,
+      78,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      14,
+      3,
+      89,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      14,
+      3,
+      94,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      14,
+      37,
+      49,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      14,
+      37,
+      56,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      14,
+      37,
+      58,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      14,
+      37,
+      78,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      14,
+      37,
+      89,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      14,
+      37,
+      94,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      14,
+      49,
+      58,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      14,
+      49,
+      78,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      14,
+      49,
+      89,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      14,
+      49,
+      94,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      14,
+      56,
+      49,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      14,
+      56,
+      58,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      14,
+      56,
+      78,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      14,
+      56,
+      89,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      14,
+      56,
+      94,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      14,
+      58,
+      89,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      14,
+      58,
+      94,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      14,
+      78,
+      58,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      14,
+      78,
+      89,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      14,
+      78,
+      94,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      14,
+      89,
+      94,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      3,
+      37,
+      49,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      3,
+      37,
+      56,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      3,
+      37,
+      58,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      3,
+      37,
+      78,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      3,
+      37,
+      89,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      3,
+      37,
+      94,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      3,
+      49,
+      58,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      3,
+      49,
+      78,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      3,
+      49,
+      89,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      3,
+      49,
+      94,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      3,
+      56,
+      49,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      3,
+      56,
+      58,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      3,
+      56,
+      78,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      3,
+      56,
+      89,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      3,
+      56,
+      94,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      3,
+      58,
+      89,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      3,
+      58,
+      94,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      3,
+      78,
+      58,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      3,
+      78,
+      89,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      3,
+      78,
+      94,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      3,
+      89,
+      94,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      37,
+      49,
+      58,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      37,
+      49,
+      78,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      37,
+      49,
+      89,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      37,
+      49,
+      94,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      37,
+      56,
+      49,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      37,
+      56,
+      58,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      37,
+      56,
+      78,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      37,
+      56,
+      89,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      37,
+      56,
+      94,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      37,
+      58,
+      89,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      37,
+      58,
+      94,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      37,
+      78,
+      58,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      37,
+      78,
+      89,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      37,
+      78,
+      94,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      37,
+      89,
+      94,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      49,
+      58,
+      89,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      49,
+      58,
+      94,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      49,
+      78,
+      58,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      49,
+      78,
+      89,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      49,
+      78,
+      94,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      49,
+      89,
+      94,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      56,
+      49,
+      58,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      56,
+      49,
+      78,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      56,
+      49,
+      89,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      56,
+      49,
+      94,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      56,
+      58,
+      89,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      56,
+      58,
+      94,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      56,
+      78,
+      58,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      56,
+      78,
+      89,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      56,
+      78,
+      94,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      56,
+      89,
+      94,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      58,
+      89,
+      94,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      78,
+      58,
+      89,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      78,
+      58,
+      94,
+    ],
+    "type": "organize",
+  },
+  {
+    "cardUids": [
+      78,
+      89,
+      94,
+    ],
+    "type": "organize",
+  },
+]
+`;
+
+exports[`候选生成 > play 候选包含 summon/end-turn（golden） 1`] = `
+[
+  {
+    "cardUid": 16,
+    "type": "summon",
+  },
+  {
+    "cardUid": 17,
+    "type": "summon",
+  },
+  {
+    "cardUid": 3,
+    "type": "summon",
+  },
+  {
+    "type": "end-turn",
+  },
+]
+`;
+
+exports[`候选生成 > play 起始候选含 draft-dice（golden） 1`] = `
+[
+  {
+    "dieIndex": 0,
+    "type": "draft-dice",
+  },
+  {
+    "dieIndex": 1,
+    "type": "draft-dice",
+  },
+  {
+    "dieIndex": 2,
+    "type": "draft-dice",
+  },
+]
+`;

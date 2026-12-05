@@ -16,7 +16,16 @@ function numberArg(name: string, fallback: number): number {
 }
 
 const games = numberArg('--games', 300);
-const policy = new RandomLegalPolicy();
+const base = new RandomLegalPolicy();
+const chosenTypes = new Map<string, number>();
+const policy = {
+  id: base.id,
+  decide: (...args: Parameters<typeof base.decide>) => {
+    const decision = base.decide(...args);
+    chosenTypes.set(decision.action.type, (chosenTypes.get(decision.action.type) ?? 0) + 1);
+    return decision;
+  },
+};
 const choiceKinds = new Map<string, number>();
 const actionTypes = new Map<string, number>();
 const phases = new Map<string, number>();
@@ -49,6 +58,7 @@ process.stdout.write(
       durationMs: Math.round(performance.now() - startedAt),
       choiceKinds: sorted(choiceKinds),
       actionTypes: sorted(actionTypes),
+      chosenTypes: sorted(chosenTypes),
       phases: sorted(phases),
     },
     null,

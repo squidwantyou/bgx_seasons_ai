@@ -98,16 +98,53 @@ function allocate(
   return left === 0 ? allocation : null;
 }
 
-/** 用当前储备能量作为支付上限。 */
-function reserveCaps(view: SeasonsGameView, seat: number): Partial<Record<Element, number>> {
-  const energies = view.players[seat]?.energies;
-  if (!energies) return {};
-  return {
-    water: energies.water,
-    air: energies.air,
-    fire: energies.fire,
-    earth: energies.earth,
+function enumerateAllocations(
+  amount: number,
+  caps: Partial<Record<Element, number>>,
+): Record<Element, number>[] {
+  const out: Record<Element, number>[] = [];
+  const current = emptyAllocation();
+  const walk = (index: number, left: number): void => {
+    if (index === ELEMENTS.length) {
+      if (left === 0) out.push({ ...current });
+      return;
+    }
+    const element = ELEMENTS[index] as Element;
+    const max = Math.min(left, Math.max(0, caps[element] ?? 0));
+    for (let take = 0; take <= max; take += 1) {
+      current[element] = take;
+      walk(index + 1, left - take);
+    }
+    current[element] = 0;
   };
+  walk(0, amount);
+  return out;
+}
+
+/**
+ * 有效储备 = 储备区 + 视为储备的卡（附魔魔典等 reserve_slot）上的能量。
+ * 与引擎 reserveElementCount 同义；view 里 energies 只含储备区。
+ */
+function effectiveReserve(view: SeasonsGameView, seat: number): Record<Element, number> {
+  const player = view.players[seat];
+  const counts: Record<Element, number> = { water: 0, air: 0, fire: 0, earth: 0 };
+  if (!player) return counts;
+  for (const element of ELEMENTS) counts[element] = player.energies[element] ?? 0;
+  for (const card of player.played) {
+    if (!card.stored || card.lockedBy !== undefined) continue;
+    const def = CARD_BY_ID.get(card.printedId ?? card.i);
+    if (!def) continue;
+    const abilities = def.effect?.abilities ?? [];
+    if (!abilities.some((ability) => ability.kind === 'reserve_slot')) continue;
+    if (abilities.some((ability) => ability.kind === 'sealed_energy')) continue;
+    for (const element of ELEMENTS) counts[element] += card.stored[element] ?? 0;
+  }
+  return counts;
+}
+
+/** 用有效储备作为支付上限。 */
+function reserveCaps(view: SeasonsGameView, seat: number): Partial<Record<Element, number>> {
+  return effectiveReserve(view, seat);
 }
 
 function allocationCap(
@@ -135,10 +172,46 @@ function choiceCandidates(
       const amount = Math.floor(asNumber(options['amount'], 0));
       const payMode = options['mode'] === 'pay';
       const caps = allocationCap(options, payMode ? reserveCaps(view, seat) : {});
-      if (!payMode) {
+      if (payMode) {
+        // 支付型分配只能从真实可支付的储备里挑，否则后续扣费会 cant_afford。
+        const reserve = reserveCaps(view, seat);
+        for (const element of ELEMENTS) {
+          caps[element] = Math.min(caps[element] ?? amount, reserve[element] ?? 0);
+        }
+      } else {
         for (const element of ELEMENTS) {
           if (caps[element] === undefined) caps[element] = amount;
         }
+      }
+      if (options['then'] === 'summon_cost') {
+        // 减费必须让「减完的剩余费用」真的付得起，不能只看单个元素够不够。
+        const base = isRecord(options['cost']) ? options['cost'] : {};
+        const reserve = reserveCaps(view, seat);
+        const reductionCaps: Partial<Record<Element, number>> = {};
+        for (const element of ELEMENTS) {
+          reductionCaps[element] = Math.min(
+            caps[element] ?? amount,
+            typeof base[element] === 'number' ? base[element] : 0,
+          );
+        }
+        const feasible = enumerateAllocations(amount, reductionCaps)
+          .filter((alloc) =>
+            ELEMENTS.every(
+              (element) =>
+                (typeof base[element] === 'number' ? base[element] : 0) - alloc[element] <=
+                (reserve[element] ?? 0),
+            ),
+          )
+          .slice(0, 20);
+        if (feasible.length === 0) {
+          throw new AppError('ERR_NO_CANDIDATES', 'element_alloc 减费后仍付不起', {
+            key: pending.key,
+            amount,
+            cost: base,
+            reserve,
+          });
+        }
+        return feasible.map((alloc) => resolveChoice(alloc));
       }
       const allocation = allocate(amount, caps);
       if (!allocation) {
@@ -184,11 +257,13 @@ function choiceCandidates(
     }
 
     case 'multi_player_pick': {
+      const purpose = options['purpose'];
+      const magicOnly = purpose === 'return';
+      const isMagic = (card: SeasonsCardView): boolean =>
+        CARD_BY_ID.get(card.printedId ?? card.i)?.type === 'magic_item';
       const cards = asCards(options['cards']);
-      const uids =
-        cards.length > 0
-          ? cards.map((card) => card.u)
-          : (view.players[seat]?.played ?? []).map((card) => card.u);
+      const source = cards.length > 0 ? cards : (view.players[seat]?.played ?? []);
+      const uids = source.filter((card) => !magicOnly || isMagic(card)).map((card) => card.u);
       if (uids.length === 0) {
         throw new AppError('ERR_NO_CANDIDATES', 'multi_player_pick 没有可选目标', {
           key: pending.key,
@@ -373,6 +448,63 @@ function organizeCandidates(view: SeasonsGameView, seat: number): SeasonsAction[
   });
 }
 
+/**
+ * 有隐藏进场条件的牌（54 取回魔器、68 渡鸦复制、83 献祭）：view 里的
+ * summonError 不覆盖这些条件，P2 先保守跳过，避免发出注定失败的动作。
+ * TODO(P3)：按 view.played/hand + 卡表完整复刻 summonEntryError。
+ */
+const CONDITIONAL_SUMMON_CARDS = new Set([54, 68, 83]);
+const NON_HAND_SUMMON_CARDS = new Set([222, 73]);
+
+/** 按 min–max 种不同元素声明灵活费用；只用 view 可见的储备能量。 */
+function flexibleDeclarations(
+  view: SeasonsGameView,
+  seat: number,
+  min: number,
+  max: number,
+  maxPerType: number,
+): Element[][] {
+  if (maxPerType < 1) return [];
+  const reserve = effectiveReserve(view, seat);
+  const available = ELEMENTS.filter((element) => (reserve[element] ?? 0) > 0);
+  const out: Element[][] = [];
+  const upper = Math.min(max, available.length);
+  for (let size = Math.max(1, min); size <= upper; size += 1) {
+    for (const indices of combinations(available.length, size)) {
+      out.push(indices.map((index) => available[index] as Element));
+      if (out.length >= 12) return out;
+    }
+  }
+  return out;
+}
+
+function summonCandidates(view: SeasonsGameView, seat: number): SeasonsAction[] {
+  const player = view.players[seat];
+  if (!player?.hand) return [];
+  const out: SeasonsAction[] = [];
+  for (const card of player.hand) {
+    if (card.summonError !== undefined) continue;
+    if (NON_HAND_SUMMON_CARDS.has(card.i) || CONDITIONAL_SUMMON_CARDS.has(card.i)) continue;
+    const def = CARD_BY_ID.get(card.i);
+    if (!def) continue;
+    const flex = def.costFlexible;
+    if (!flex) {
+      out.push({ type: 'summon', cardUid: card.u });
+      continue;
+    }
+    for (const paidElements of flexibleDeclarations(
+      view,
+      seat,
+      flex.min,
+      flex.max,
+      flex.maxPerType ?? 1,
+    )) {
+      out.push({ type: 'summon', cardUid: card.u, paidElements });
+    }
+  }
+  return out;
+}
+
 function diceCandidates(view: SeasonsGameView): SeasonsAction[] {
   const actions: SeasonsAction[] = [];
   view.dice.forEach((die, index) => {
@@ -393,7 +525,7 @@ export function generateCandidates(view: SeasonsGameView, seat: number): Seasons
   } else if (view.turnOwner === null) {
     actions = diceCandidates(view);
   } else if (view.turnOwner === seat) {
-    actions = [{ type: 'end-turn' }];
+    actions = [...summonCandidates(view, seat), { type: 'end-turn' }];
   } else {
     actions = [];
   }
