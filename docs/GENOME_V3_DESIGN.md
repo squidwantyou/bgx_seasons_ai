@@ -1,90 +1,129 @@
-# Genome v3 设计草案：牌 × 时间 × 牌牌交互（约 5.1k 基因）
+# Genome v3 设计草案（修订）：季节 + 宏观状态 + 牌牌交互（2699 基因）
 
-> 目标：在 v2（317 基因）之上，把“牌与当前年+月”“牌与牌”的交互显式参数化，参数量提高一个数量级，并给出一套能真正跑完的训练 schedule。
-> 本文是设计稿，不改 `schema:1/2` 的现有行为。
+> 修订依据：cardTime 从 36 个月缩到 12 个季节；pairSynergy 从 95×6 缩到 95×4；新增“自己/对手 × 5 个宏观状态”的感知参数。
+> 本文是设计稿，不改现有 `schema:1/2` 行为。
 
-## 1. 结论
-
-可以做到约 **5103 个基因**，核心不是再加一堆独立权重，而是把交互写成**结构化张量**：
+## 1. 规模
 
 | 组 | 数量 | 说明 |
 |---|---:|---|
-| `base` | 317 | v2 的全局权重/动作常数/卡牌主残差/元素/阈值 |
-| `cardTime` | 95 × 36 = 3420 | 每张牌在每个“年+月”桶的残差 |
-| `timeBias` | 36 | 全局时间偏置（前期抢节奏/后期抢分） |
-| `pairSynergy` | 95 × 6 = 570 | 自己手牌/场上两张牌的协同（对称低秩） |
-| `pairCounter` | 2 × 95 × 4 = 760 | 自己牌 vs 对手场牌的克制（有向低秩） |
-| **合计** | **5103** | 约为 v2（317）的 16.1 倍；相对 v1 的 10 个参数则多约两个数量级 |
+| `base` | 317 | v2 的全局权重、动作常数、95 张牌主残差、元素、阈值 |
+| `cardTime` | 95 × 12 = 1140 | 每张牌在每个“季节”的残差 |
+| `timeBias` | 12 | 全局季节偏置 |
+| `macro` | 9 × 2 × 5 = 90 | 动作组 × 自己/对手 × 5 个宏观状态 |
+| `pairSynergy` | 95 × 4 = 380 | 自己牌 × 自己牌协同（对称低秩） |
+| `pairCounter` | 2 × 95 × 4 = 760 | 自己牌 × 对手场牌克制（有向低秩） |
+| **合计** | **2699** | 约为 v2（317）的 8.5 倍；严格 10× 可把 pairCounter 升到 rank 6（+380 → 3079） |
 
-`view.month` 已经是 `0..35`，正好是 3 年 × 12 月，所以 `cardTime` 用 `month` 直接索引，不需要再拆 year/month。若以后月份数变化，升 schema 并加 `monthCount`。
-
-**诚实的限制**：5103 个自由参数、20 万局训练，平均每个参数只有约 40 局信号；能训，但必须按第 6 节的 schedule 做 warm start、分组解冻、L2 和验证集早停。直接冷启动 5103 维 = 随机游走。
-
-## 2. 牌 × 时间
-
-### 2.1 完整表而不是低秩
-
-每张牌有一条 36 个月的“强势期曲线”：
+季节索引：
 
 ```text
-cardTimeValue(cardId, month) = cardTime[cardId][month] + timeBias[month]
+seasonGlobal = Math.floor(view.month / 3)   // 0..11
+```
+
+`view.month` 是 0..35，每 3 个月一个季节，正好 12 个；不需要再拆 year/month。
+
+## 2. 牌 × 季节
+
+```text
+cardTimeValue(cardId, season) = cardTime[cardId][season] + timeBias[season]
 ```
 
 它加到该牌的 `energyValue` 上，因此轮抽、召唤、激活、选择牌都会受影响。
 
-为什么用完整 95×36 而不是低秩：
+为什么是完整 95×12 而不是低秩：
 
-- 36 个桶是离散、可解释的，你可以直接改某张牌某个月的值；
-- 10k 局 warm start 后每个 cell 至少有几百次观测；
-- 低秩（例如 rank 12）只有 1572 个参数，但会把“第 3 个月”和“第 9 个月”强行绑在同一个基上，反而不好解释。
+- 12 个桶很粗、可解释，直接改“某张牌在冬季值多少”即可；
+- 10k 局 warm start 后每个 cell 有约 150 次观测，足够给初值；
+- 低秩会把不同季节强行绑在一起，反而不好解释。
 
-防过拟合靠：
+防过拟合：
 
-- `cardTime` 初值来自经验优势 + 收缩，不是随机；
-- 训练时加 **时间平滑罚分** `Σ_t (x[t] - x[t-1])²`，禁止 36 个点逐月乱跳；
+- 初值来自经验优势 + 收缩，不随机；
+- 时间平滑罚分 `Σ_s (x[s]-x[s-1])²`；
 - L2 收缩到 0，验证集不升就回退。
 
-### 2.2 时间偏置
+`timeBias[12]` 是全局季节项：某些季节整体适合发展/抢分，和 `cardTime` 的均值分开更好解释。
 
-`timeBias[36]` 是全局项：某些月份整体更适合发展，某些月份必须抢分。它和 `cardTime` 的均值有轻微共线，但分开后更容易解释“这张牌在后期强”还是“整个后期都强”。
+## 3. 宏观状态感知（新增）
 
-## 3. 牌 × 牌
+每个决策时，读 10 个数：
 
-完整 95×95 有 4465 个无序对，直接放开一定过拟合。用两个低秩结构，既压参数又保留主要交互：
+| 侧 | 特征 | 定义 | 归一化 |
+|---|---|---|---|
+| self | `magicItems` | 自己 `played` 中 `type === 'magic_item'` 的数量 | `min(n,5)/5` |
+| self | `familiars` | 自己 `played` 中 `type === 'familiar'` 的数量 | `min(n,5)/5` |
+| self | `crystals` | `player.crystals` | `min(n,50)/50` |
+| self | `gauge` | `player.gauge`（召唤等级） | `min(n,15)/15` |
+| self | `hand` | `player.handCount` | `min(n,9)/9` |
+| opp | 同上 5 个 | 对手 `played/crystals/gauge/handCount` | 同上 |
 
-### 3.1 协同（自己牌 × 自己牌）
+归一化是**固定常数**，不再当基因；权重直接表示“这个特征最多值多少分”。
+
+### 3.1 为什么要分动作组
+
+如果只是把 `self.hand` 加到所有动作上，它对 argmax 没有影响（所有候选同加）。必须让“状态 → 动作偏好”有条件：
 
 ```text
-S ∈ R^(95×6)
+macroScore(group) =
+  Σ_{side ∈ {self, opp}} Σ_{f ∈ 5 特征}
+    W[group][side][f] * m[side][f]
+```
+
+9 个动作组：
+
+1. `draft_magic`
+2. `draft_familiar`
+3. `summon_magic`
+4. `summon_familiar`
+5. `activate`
+6. `transmute`
+7. `badge`
+8. `endTurn`
+9. `choice`
+
+每组 10 个权重（2 侧 × 5 特征），共 90 个。例：
+
+- `summon_magic.self.magicItems` 为正：场上魔器越多，越愿意继续打魔器；
+- `summon_familiar.opp.familiars` 为负：对手神仆多，召唤神仆的边际价值下降；
+- `endTurn.self.hand` 为负：手里牌多时更不愿意结束回合；
+- `transmute.self.crystals` 为负：水晶已经很多时，继续晶化的边际收益下降。
+
+这些参数就是“感知自己/对手的场面结构”，不是简单加一个全局常数。
+
+## 4. 牌 × 牌
+
+### 4.1 协同（自己 × 自己，95×4）
+
+```text
+S ∈ R^(95×4)
 pairOwn(i) = Σ_{j ∈ ownCards, j ≠ i} dot(S[i], S[j])
 ```
 
-`ownCards` = 自己手牌 + 自己场上（按 `printedId` 去重）。它表达“这两张牌一起在场/一起留手牌更强”，例如需要随从数量的牌、需要魔器数量的牌、献祭素材。
+`ownCards` = 自己手牌 + 自己场上（按 `printedId` 去重）。表达“这两张牌一起留/一起在场更强”。
 
-### 3.2 克制（自己牌 × 对手场牌）
+### 4.2 克制（自己 × 对手，2×95×4）
 
 ```text
 P, Q ∈ R^(95×4)
 pairOpp(i) = Σ_{j ∈ oppPlayed} dot(P[i], Q[j])
 ```
 
-有向：`P[i]` 是“我打出/使用 i 时，对手的 j 对我有多大影响”。它表达“对手有某张牌时，我这套牌变差/变好”，例如对手的封印、献祭、反击。
+有向：`P[i]` 是“我使用 i 时，对手的 j 对我有多大影响”。
 
-### 3.3 作用位置
-
-对某张牌 `i` 的动作分数：
+### 4.3 作用位置
 
 ```text
 pairScore(i) = pairOwn(i) + pairOpp(i)
 ```
 
-- 轮抽：`ownCards` 用“已抓到的牌”，`oppPlayed` 用对手已公开场牌；
+- 轮抽：`ownCards` 用已抓到的牌，`oppPlayed` 用对手已公开场牌；
 - 召唤/激活：用当前 `hand + played` 与对手 `played`；
 - `resolve-choice` 选牌：用候选牌与当前上下文。
 
-复杂度：每次打分 O(上下文牌数 × (6+4))，上下文最多十几张，可忽略。
+复杂度 O(上下文牌数 × 8)，可忽略。
 
-## 4. JSON 形状
+## 5. JSON 形状
 
 ```json
 {
@@ -94,14 +133,21 @@ pairScore(i) = pairOwn(i) + pairOpp(i)
   "policy": "heuristic-v3",
   "cardPoolHash": "sha256:...",
   "base": { "...": "v2 的 317 个基因，结构不变" },
-  "timeBias": [0, 0, "... 36 个"],
+  "timeBias": [0, 0, "... 12 个"],
   "cardTime": {
-    "1": [0, 0, "... 36 个"],
+    "1": [0, 0, "... 12 个"],
     "...": "共 95 张"
   },
+  "macro": {
+    "summon_magic": {
+      "self": { "magicItems": 0, "familiars": 0, "crystals": 0, "gauge": 0, "hand": 0 },
+      "opp":  { "magicItems": 0, "familiars": 0, "crystals": 0, "gauge": 0, "hand": 0 }
+    },
+    "...": "共 9 组"
+  },
   "pairSynergy": {
-    "1": [0, 0, 0, 0, 0, 0],
-    "...": "95 × 6"
+    "1": [0, 0, 0, 0],
+    "...": "95 × 4"
   },
   "pairCounter": {
     "1": { "out": [0, 0, 0, 0], "in": [0, 0, 0, 0] },
@@ -112,142 +158,93 @@ pairScore(i) = pairOwn(i) + pairOpp(i)
 
 约定：
 
-- `cardTime` 每张牌必须是 36 个数；缺牌按全 0 补，序列化时补全 95 张。
-- `pairSynergy` 每张牌 6 个数；`pairCounter` 每张牌 8 个数（`out` 4 + `in` 4）。
-- 卡牌 key 仍用 `printedId ?? i`，数值升序：`1..94, 222`。
-- `cardPoolHash` 由 95 张牌的 id + type + cost + points 排序后 sha256；引擎扩卡池时直接拒绝加载旧 genome，避免时间/交互矩阵错位。
+- `cardTime` 每张牌 12 个数；缺牌补 0，序列化时补全 95 张。
+- `pairSynergy` 每张牌 4 个数；`pairCounter` 每张牌 8 个数。
+- 卡牌 key 用 `printedId ?? i`，数值升序：`1..94, 222`。
+- `cardPoolHash` 由 95 张牌的 id/type/cost/points 排序后 sha256；扩卡池时拒绝旧 genome。
 
-## 5. 打分公式（只列新增项）
+## 6. 打分公式
 
-在 v2 公式基础上：
+抽一个共享项：
 
 ```text
-energyValue(card, month)
-  = v2_energyValue(card)
-  + cardTime[id][month]
-  + timeBias[month]
+contextValue(cardId, season) =
+    cardTime[id][season]
+  + timeBias[season]
   + pairScore(id)
 ```
 
-```text
-draftValue = energyValue - cost * draftCostPenalty + C(id).draft
-summon     = energyValue - ... + C(id).value      // 已含 time/pair
-activate   = v2_activation + C(id).activation     // 已含 time/pair 通过 energyValue?
-```
+规则：
 
-注意：`energyValue` 已经进入 summon/draft/choice 的基数，所以 time/pair 会自动传导；不要重复加。
+- `summon` / `draft` / `choice`：把 `contextValue` 加进 `energyValue` 一次；
+- `activate`：`activationScore` 里加 `contextValue` 一次；
+- `macroScore(group)`：按动作组**额外**加到对应动作分数上；
+- `C(id).value` / `C(id).activation` 保持独立，不重复加。
 
-`activationScore` 当前是独立公式，不经过 `energyValue`。实现时抽一个共享的：
-
-```text
-contextValue(cardId, month) = cardTime[id][month] + timeBias[month] + pairScore(id)
-```
-
-- summon/draft/choice：把 `contextValue` 加进 `energyValue` 一次；
-- activation：在 `activationScore` 里加 `contextValue` 一次；
-- `C(id).value` / `C(id).activation` 仍各自独立，避免同一残差被加两次。
-
-## 6. 训练 schedule
-
-这是本文最重要的部分。**5103 维不能直接冷启动。**
-
-### Stage 0：warm start（10k 局，约 10–20 分钟）
-
-用 `heuristic-v1` vs `random/greedy` 跑 10,000 局（训练 seed 1..10000），记录每局最终分差、每张牌出现的月份、每对牌的共现。
-
-计算经验优势并收缩：
+示例：
 
 ```text
-cardTime[i][t] = shrink(mean_margin(i,t) - mean_margin(i) - mean_margin(t) + baseline,
-                        count(i,t), k=50) * 0.5
-timeBias[t]    = shrink(mean_margin(t) - baseline, count(t), k=200) * 0.5
+summonScore(card of type T)
+  = v2_summonScore(card)
+  + contextValue(card, season)
+  + macroScore(T === 'magic_item' ? 'summon_magic' : 'summon_familiar')
+
+transmuteScore(element)
+  = v2_transmuteScore(element)
+  + macroScore('transmute')
+
+endTurnScore
+  = v2_endTurnScore
+  + macroScore('endTurn')
 ```
 
-`shrink(x, n, k) = x * n / (n + k)`。pair 的初值可以用同样的共现统计做截断 SVD，得到 `S/P/Q`；如果不想写 SVD，pair 先置 0，留给 Stage D。
+## 7. 训练 schedule
 
-产出 `data/warmstart-v3.json`，作为 Stage A 的初始 genome。**禁止使用验证 seed。**
+2699 维仍然不能冷启动。建议：
 
-### Stage A：只进化 base（317 个）
+### Stage 0：warm start（10k 局，10–20 分钟）
 
-| 项 | 值 |
-|---|---|
-| active genes | 317 |
-| population | 32 |
-| games/genome | 64 |
-| generations | 40 |
-| 对局数 | 81,920 |
-| 预计 | 1.5–2h |
+用 `heuristic-v1` vs `random/greedy` 跑 10,000 局（训练 seed 1..10000），统计：
 
-先把 v2 已有的全局/动作/卡牌主残差调好；time/pair 保持 warm start 值不变。
+- 每张牌在每个季节出现时的平均最终分差；
+- 每个季节的全局平均分差；
+- 牌-牌共现的平均分差（可选，用于初始化 S/P/Q）。
 
-### Stage B：卡牌主残差 + timeBias（321 个）
+按出现次数收缩：
 
-| 项 | 值 |
-|---|---|
-| active | 285 + 36 = 321 |
-| population | 32 |
-| games | 64 |
-| generations | 30 |
-| 对局数 | 61,440 |
-| 预计 | 1–1.5h |
+```text
+cardTime[i][s] = shrink(mean_margin(i,s) - mean_margin(i) - mean_margin(s) + baseline,
+                        count(i,s), k=50) * 0.5
+timeBias[s]    = shrink(mean_margin(s) - baseline, count(s), k=200) * 0.5
+```
 
-`cardTime` 仍冻结。这一步确认“牌的主价值”和“月份主效应”方向正确。
+`shrink(x,n,k) = x * n / (n + k)`。macro/pair 先置 0；pair 若做 SVD 则用截断 SVD 初始化。
 
-### Stage C：cardTime（3420 个）
+**禁止用验证 seed。**
 
-| 项 | 值 |
-|---|---|
-| active | 3420 |
-| population | 32（有机器可上 64） |
-| games | 64 |
-| generations | 50 |
-| 对局数 | 102,400 |
-| 预计 | 2h（64 种群约 4h） |
+### Stage A–F
 
-只对 `cardTime` 做小步变异：
+| 阶段 | 解冻内容 | 数量 | 种群 | 每 genome 局数 | 代数 | 对局数 | 预估 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| A | base | 317 | 32 | 64 | 40 | 81,920 | 1.5–2h |
+| B | 牌主残差 + timeBias | 321 | 32 | 64 | 30 | 61,440 | 1–1.5h |
+| C | cardTime | 1140 | 32 | 64 | 40 | 81,920 | 1.5–2h |
+| D | macro | 90 | 32 | 64 | 30 | 61,440 | 1–1.5h |
+| E | pairSynergy + pairCounter | 1140 | 32 | 64 | 40 | 81,920 | 1.5–2h |
+| F | 全量精调 | 2699 | 32 | 64 | 20 | 40,960 | 0.7–1h |
 
-- 变异概率 0.02/基因（每个子代约 68 个 cell）；
-- sigma 0.02；
-- L2 + 时间平滑罚分；
-- 每 5 代用 200 局验证，验证不升不替换 best。
+合计 **200 代、409,600 局**；单线程按 0.06 秒/局约 **7–10 小时**，4 worker 可到 2–3 小时。
 
-### Stage D：pair（1330 个）
+为什么这个顺序：
 
-| 项 | 值 |
-|---|---|
-| active | 570 + 760 = 1330 |
-| population | 32 |
-| games | 64 |
-| generations | 50 |
-| 对局数 | 102,400 |
-| 预计 | 2h |
+1. 先定 base，避免时间/交互项去补偿一个错的主价值；
+2. 再定牌主残差和季节主效应；
+3. 然后放开 1140 个季节 cell（小步、平滑）；
+4. 再放开 90 个宏观感知权重（维度低，容易看方向）；
+5. 最后放开 1140 个 pair 参数；
+6. 全量小步精调，验证不升就回滚。
 
-pair 的初值如果 Stage 0 没做 SVD，就从小随机数开始；sigma 0.02，L2 强一些（防止 embedding 范数爆炸）。
-
-### Stage E：全量精调（5103 个）
-
-| 项 | 值 |
-|---|---|
-| active | 5103 |
-| population | 32 |
-| games | 64 |
-| generations | 30 |
-| 对局数 | 61,440 |
-| 预计 | 1–1.5h |
-
-sigma 0.01、变异概率 0.01，只做微调；验证集不升就回滚到 Stage D champion。
-
-**总计**：约 200 代、409,600 局；单线程按 0.06 秒/局约 **7 小时**，加 warm start 和验证约 **8–10 小时**。4 个 worker 并行可压到 2–3 小时。
-
-## 7. 进化器改动
-
-### 7.1 基因表示
-
-- `src/evo/genes3.ts`：`GeneSpec3[]`，由 base 317 + time 36 + cardTime 3420 + synergy 570 + counter 760 生成；每个 gene 有 `key/group/min/max/default/sigma/mutableInStage`。
-- 扁平 `Float64Array(5103)`；JSON 只用于读写和用户调整。
-- `id = sha256(canonicalFlat).slice(0,16)`；`cardPoolHash` 不参与 id，但加载时校验。
-
-### 7.2 分组变异
+### 变异参数
 
 | 组 | p | sigma | 边界 |
 |---|---:|---:|---|
@@ -256,68 +253,58 @@ sigma 0.01、变异概率 0.01，只做微调；验证集不升就回滚到 Stag
 | base.cards.* | 0.05 | 0.15 | ±10 / ±8 / ±6 |
 | base.elements | 0.30 | 0.20 | ±3 |
 | base.thresholds | 0.50 | 0.20 | v1 边界 |
-| cardTime | 0.02 | 0.02 | ±8 |
+| cardTime | 0.03 | 0.02 | ±8 |
 | timeBias | 0.20 | 0.10 | ±5 |
+| macro | 0.20 | 0.10 | ±8 |
 | pairSynergy | 0.02 | 0.02 | ±4 |
 | pairCounter | 0.02 | 0.02 | ±4 |
 
-`stage` 字段决定哪些组可动；未激活组不参与变异/交叉，但仍参与打分。
-
-### 7.3 适应度
+### 适应度
 
 ```text
 fitness = winRate + 0.005 * avgMargin
-        - λ_time  * mean(cardTime²)
-        - λ_pair  * mean(pair²)
-        - λ_smooth* mean((cardTime[t]-cardTime[t-1])²)
+        - λ_time   * mean(cardTime²)
+        - λ_pair   * mean(pair²)
+        - λ_smooth * mean((cardTime[s]-cardTime[s-1])²)
+        - λ_macro  * mean(macro²)
 ```
 
-- λ 用验证集网格选，不要用训练集；
-- 对手池固定为 `random, greedy, heuristic-v1, 最近两个 champion`；
-- 同一代所有 genome 用同一批 seed（现有 `seedBase + pair` 已满足），降低比较噪声；
-- 每代 champion 跑独立验证 seed，验证退化就保留上一代 best。
+- λ 用验证集选，不用训练集；
+- 对手池：`random, greedy, heuristic-v1, 最近两个 champion`；
+- 同代所有 genome 用同一批 seed（现有 `seedBase + pair` 已满足）；
+- 每代 champion 跑独立验证，退化就保留上一代 best。
 
-### 7.4 课程与 resume
+## 8. 计算预算与降级
 
-- 每个 Stage 是一个 checkpoint 边界；`--stage A|B|C|D|E`，没给就从 checkpoint 的 stage 继续。
-- Stage 之间只解冻新增组，不重置已学组。
-- `metrics.jsonl` 每代记录：stage、active 组、train/val winRate、margin、L2、耗时。
-- `champion.json` 带 `stage` 与 `cardPoolHash`。
-
-## 8. 计算预算与降级方案
-
-| 方案 | 基因数 | 200 代对局数 | 单线程预估 |
+| 方案 | 基因数 | 200 代对局数 | 单线程 |
 |---|---:|---:|---:|
-| Lite（推荐先跑） | 3,255 | 409,600 | 7h |
-| Full（本文） | 5,103 | 409,600 | 7–10h |
-| XL（全 pair 矩阵） | 8,000+ | 409,600 | 7–10h，但更易过拟合 |
+| 本文 | 2,699 | 409,600 | 7–10h |
+| 严格 10× | 3,079 | 409,600 | 7–10h |
+| 只到 Stage C | 1,559 | ~225k | 4–5h |
+| 只到 Stage D | 1,649 | ~286k | 5–6h |
 
-Lite 的砍法：
+严格 10× 的加法：`pairCounter` 从 95×4×2=760 升到 95×6×2=1140（+380），总数 3079。
 
-- `cardTime` 用 rank 12 低秩：`95×12 + 36×12 = 1572`，而不是 3420；
-- 保留 pair 1330；
-- 总计 `317 + 1572 + 36 + 1330 = 3255`。
+如果只有 2–3 小时：跑到 Stage C（base + 牌主残差 + 季节），先验证“季节交互”是否值得；macro/pair 留到下一轮。
 
-如果只想跑 2–3 小时：Stage A+B 先跑，C/D 各 20 代，E 10 代；或者把 `games/genome` 降到 32，但验证噪声会明显变大。
+**不要** population 8 + games 12 硬跑 2699 维；那只是把噪声写进 cardTime。
 
-**不建议**：把 population 降到 8、games 降到 12，然后声称 5103 维能进化出来——那只是把噪声拟合进权重。
+## 9. 验收
 
-## 9. 验收标准
-
-1. **零交互等价**：`cardTime/ timeBias / pair` 全 0 时，v3 与 v2 在 ≥100 个固定 view 上动作一致。
-2. **基因完整性**：5103 个 key；缺 cardTime/pair 自动补 0；同参数同 id；任一 cell 变化 id 变化。
+1. **零交互等价**：`cardTime/timeBias/macro/pair` 全 0 时，v3 与 v2 在 ≥100 个固定 view 上动作一致。
+2. **基因完整性**：2699 个 key；缺 cardTime/pair/macro 自动补 0；同参数同 id；任一 cell 变化 id 变化。
 3. **warm start 无泄漏**：只看训练 seed；验证/测试 seed 不参与统计。
-4. **schedule 可续跑**：Stage A→E 每段 checkpoint/resume 正常，`--stage` 可从任意段继续。
+4. **schedule 可续跑**：A→F 每段 checkpoint/resume 正常，`--stage` 可从任意段继续。
 5. **验证不退化**：每段 champion 的验证 winRate 不低于上一段；测试集只在最后看一次。
-6. **性能**：单次决策 p95 仍 < 50ms（新增 pair/time 查找是 O(上下文×秩)，应远低于）。
+6. **性能**：单次决策 p95 < 50ms（macro O(1)，pair O(上下文×8)）。
 
 ## 10. 需要拍板
 
-1. **规模**：Full 5103，还是先 Lite 3255？
-2. **cardTime**：完整 95×36，还是 rank 12 低秩（省一半参数、更平滑）？
-3. **pair**：只做协同（570），还是协同+克制（1330）？
-4. **预算**：能接受 8–10 小时单线程，还是必须 4 worker / 2–3 小时？
-5. **warm start**：接受先用 10k 局统计做初值，还是坚持纯进化从 0 开始？
-6. **risk 死基因**：v3 是删掉，还是接真实风险特征？
+1. **规模**：2699 够，还是要严格 10×（3079，pairCounter rank 6）？
+2. **季节粒度**：12 个季节（本文），还是 4 个“季节类型”只按春夏秋冬（95×4=380，更粗）？
+3. **macro 组**：9 组（draft 分魔器/神仆），还是合并成 7 组（draft 不分）？
+4. **pair**：只做协同 380，还是协同+克制 1140？
+5. **预算**：能接受 7–10 小时单线程，还是先只跑到 Stage C？
+6. **risk 死基因**：删掉，还是接真实风险特征？
 
-确认后我先落地“schema 3 的基因注册表 + 零交互等价 + Stage 0 warm start”，这三步不改现有 v1/v2 行为；再接 Stage A/B，最后开 C/D。
+确认后我先落地“schema 3 注册表 + 零交互等价 + Stage 0 warm start”，再接 A/B/C；D/E 可后开。
