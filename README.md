@@ -2,7 +2,7 @@
 
 在 BGX 上对局的**四季 AI**。**独立于 BGX 仓库**，不修改 `boardgamex` / `bgx_seasons`。
 
-当前状态：**P0 脚手架 + P1 A2 主循环 + P2 普通动作候选已完成**（2026-12-05）。
+当前状态：**P0 脚手架 + P1 A2 主循环 + P2 普通动作 + P3 完整动作/选择已完成**（2026-12-05）。
 
 - 技术方案：A3 = A2 进程内批量自对弈训练 + A1 真协议 socket 对局验证，共用 view-only 策略与候选生成。
 - 首个目标：二人四季（seasons 2p），8 bots / 4 局并发。
@@ -31,9 +31,9 @@ pnpm a2 --games 1000 --seed a2 --out data/a2-1000.json
 ```
 
 - `src/engine/a2.ts`：单局 A2 主循环（view-only 决策，非法动作直接抛错）。
-- `src/policy/candidates.ts`：view → 合法候选（轮抽/组牌/选骰/召唤/结束回合 + pendingChoice；上限 200，canonical 排序）。
+- `src/policy/candidates.ts`：view → 合法候选（轮抽/组牌/选骰/召唤/激活/转换/徽章/结束回合 + 11 种 pendingChoice；上限 200，canonical 排序；未知 kind fail closed）。
 - `src/contract/engine-lock.ts`：引擎 dist 指纹；上游任何变化都 fail closed。
-- `scripts/a2-coverage.ts`：统计自对弈实际触发的 `pendingChoice` / 动作类型（当前覆盖 8/11 种 choice）。
+- `scripts/a2-coverage.ts`：统计自对弈实际触发的 `pendingChoice` / key / 动作类型（自然对局覆盖 9/11 种 choice，11/11 由 golden 测试覆盖）。
 
 ## 设计要点
 

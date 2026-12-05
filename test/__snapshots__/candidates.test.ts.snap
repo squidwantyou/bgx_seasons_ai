@@ -721,14 +721,6 @@ exports[`候选生成 > organize 候选：C(9,3) 且全部 3 张（golden） 1`]
 exports[`候选生成 > play 候选包含 summon/end-turn（golden） 1`] = `
 [
   {
-    "cardUid": 16,
-    "type": "summon",
-  },
-  {
-    "cardUid": 17,
-    "type": "summon",
-  },
-  {
     "cardUid": 3,
     "type": "summon",
   },

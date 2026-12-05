@@ -12,6 +12,7 @@ import {
   type Element,
   type SeasonsAction,
   type SeasonsCardView,
+  type SeasonsElementSource,
   type SeasonsGameView,
   type SeasonsPendingChoiceView,
 } from '@bgx/seasons/protocol/seasons';
@@ -278,8 +279,11 @@ function choiceCandidates(
 
     case 'element_pick': {
       const declared = asElements(options['elements']);
-      const remaining = ELEMENTS.filter((element) => (view.players[seat]?.energies[element] ?? 0) > 0);
-      const elements = declared.length > 0 ? declared : remaining;
+      const amount = Math.max(1, Math.floor(asNumber(options['amount'], 1)));
+      const reserve = effectiveReserve(view, seat);
+      const payable = (element: Element): boolean => (reserve[element] ?? 0) >= amount;
+      const remaining = ELEMENTS.filter(payable);
+      const elements = declared.length > 0 ? declared.filter(payable) : remaining;
       if (elements.length === 0) {
         throw new AppError('ERR_NO_CANDIDATES', 'element_pick 没有可支付元素', { key: pending.key });
       }
@@ -294,19 +298,37 @@ function choiceCandidates(
           .map((item) => (isRecord(item) ? item['element'] : item))
           .filter((item): item is Element => typeof item === 'string' && ELEMENTS.includes(item as Element));
       }
+      const reserve = effectiveReserve(view, seat);
       if (elements.length === 0) {
-        elements = ELEMENTS.filter((element) => (view.players[seat]?.energies[element] ?? 0) > 0);
+        elements = ELEMENTS.filter((element) => (reserve[element] ?? 0) > 0);
       }
-      if (elements.length === 0) {
-        throw new AppError('ERR_NO_CANDIDATES', 'element_multi 没有可支付元素', { key: pending.key });
+      if (elements.length === 0 || elements.some((element) => (reserve[element] ?? 0) <= 0)) {
+        throw new AppError('ERR_NO_CANDIDATES', 'element_multi 有元素付不起', {
+          key: pending.key,
+          elements,
+          reserve,
+        });
       }
       return [resolveChoice(elements)];
     }
 
     case 'sacrifice_cards': {
+      const player = view.players[seat];
       const cards = asCards(options['cards']);
-      const played = view.players[seat]?.played ?? [];
-      const pool = cards.length > 0 ? cards : played;
+      const fromHand = options['source'] === 'hand_or_play';
+      const played = player?.played ?? [];
+      const hand = fromHand ? (player?.hand ?? []) : [];
+      const excludedUid = typeof options['summonedUid'] === 'number' ? options['summonedUid'] : null;
+      let pool = (cards.length > 0 ? cards : [...hand, ...played]).filter(
+        (card) => card.u !== excludedUid,
+      );
+      if (options['then'] === 'necrotic_energy') {
+        // 噬魂匕首：手牌/场上的随从，或场上可代替的泽拉神盾。
+        const inPlay = new Set(played.map((card) => card.u));
+        pool = pool.filter(
+          (card) => printedType(view, card) === 'familiar' || (card.i === 63 && inPlay.has(card.u)),
+        );
+      }
       if (pending.key === 'dragon_skull') {
         if (pool.length < 3) throw new AppError('ERR_NO_CANDIDATES', '巨龙骸骨需要 3 张场牌');
         return [
@@ -332,7 +354,21 @@ function choiceCandidates(
       if (ids.length === 0) {
         throw new UnknownChoiceError('branch 没有可用选项', { key: pending.key });
       }
-      return ids.slice(0, 20).map((id) => resolveChoice({ id }));
+      const actions = ids.slice(0, 20).map((id) => resolveChoice({ id }));
+      // 抽牌骰的「用徽章摸 2 选 1」不走 resolve-choice，而是直接 use-badge。
+      if (pending.key === 'die_draw_bonus') {
+        const player = view.players[seat];
+        const dieId = options['dieId'];
+        if (
+          player &&
+          player.badgesUsed < BADGE_LIMIT &&
+          player.badgeDrawDieId === null &&
+          typeof dieId === 'number'
+        ) {
+          actions.push({ type: 'use-badge', badgeType: 4, dieId });
+        }
+      }
+      return actions;
     }
 
     case 'energy_discard': {
@@ -453,8 +489,115 @@ function organizeCandidates(view: SeasonsGameView, seat: number): SeasonsAction[
  * summonError 不覆盖这些条件，P2 先保守跳过，避免发出注定失败的动作。
  * TODO(P3)：按 view.played/hand + 卡表完整复刻 summonEntryError。
  */
-const CONDITIONAL_SUMMON_CARDS = new Set([54, 68, 83]);
 const NON_HAND_SUMMON_CARDS = new Set([222, 73]);
+
+function printedType(view: SeasonsGameView, card: SeasonsCardView): string | undefined {
+  return CARD_BY_ID.get(card.printedId ?? card.i)?.type;
+}
+
+function hasElementCost(card: SeasonsCardView): boolean {
+  const def = CARD_BY_ID.get(card.printedId ?? card.i);
+  if (!def) return false;
+  return Boolean(def.costFlexible) || ELEMENTS.some((element) => (def.cost[element] ?? 0) > 0);
+}
+
+/** 54 取回魔器：需要自己场上另有一张费用含元素的魔器。 */
+function canSummon54(view: SeasonsGameView, seat: number): boolean {
+  return (view.players[seat]?.played ?? []).some(
+    (card) => printedType(view, card) === 'magic_item' && hasElementCost(card),
+  );
+}
+
+/** 68 渡鸦复制：需要对手场上有付得起复制费用、且进场条件满足的魔器。 */
+function canSummon68(view: SeasonsGameView, seat: number): boolean {
+  const me = view.players[seat];
+  if (!me) return false;
+  const opponents = view.players.filter((player) => player.seat !== seat);
+  const targets = opponents.flatMap((player) =>
+    player.played.filter((card) => printedType(view, card) === 'magic_item'),
+  );
+  return targets.some((target) => {
+    if ((target.printedId ?? target.i) === 68) return false;
+    const def = CARD_BY_ID.get(target.printedId ?? target.i);
+    if (!def) return false;
+    const reserve = effectiveReserve(view, seat);
+    const affordable = def.costFlexible
+      ? def.costFlexible.min <= 1 &&
+        ELEMENTS.some((element) => reserve[element] >= (def.costFlexible?.maxPerType ?? 1))
+      : ELEMENTS.every((element) => (def.cost[element] ?? 0) <= reserve[element]);
+    if (!affordable || (def.cost.crystal ?? 0) > me.crystals) return false;
+    if (def.id === 54) return canSummon54(view, seat);
+    if (def.id === 83) return canSummon83(view, seat);
+    return true;
+  });
+}
+
+/** 83 献祭：手里还有别的牌可弃，或付得起对手水晶泰坦的牺牲税。 */
+function canSummon83(view: SeasonsGameView, seat: number): boolean {
+  const me = view.players[seat];
+  if (!me) return false;
+  if ((me.hand?.length ?? 0) > 1) return true;
+  const taxOwners = view.players
+    .filter((player) => player.seat !== seat)
+    .flatMap((player) => player.played.filter((card) => card.i === 92 && card.lockedBy === undefined))
+    .length;
+  return me.crystals >= taxOwners * 3;
+}
+
+function canSummonConditional(view: SeasonsGameView, seat: number, card: SeasonsCardView): boolean {
+  if (card.i === 54) return canSummon54(view, seat);
+  if (card.i === 68) return canSummon68(view, seat);
+  if (card.i === 83) return canSummon83(view, seat);
+  return true;
+}
+
+/** 场上可作能量来源的牌（未被封印、未锁定、有 reserve_slot）。 */
+function reserveCards(view: SeasonsGameView, seat: number): SeasonsCardView[] {
+  const player = view.players[seat];
+  if (!player) return [];
+  return player.played.filter((card) => {
+    if (card.lockedBy !== undefined) return false;
+    const def = CARD_BY_ID.get(card.printedId ?? card.i);
+    const abilities = def?.effect?.abilities ?? [];
+    return abilities.some((ability) => ability.kind === 'reserve_slot') &&
+      !abilities.some((ability) => ability.kind === 'sealed_energy');
+  });
+}
+
+/**
+ * 为固定元素费用构造 paidSources 支付计划：先用卡上能量，再用储备区。
+ * 只有计划真的用到了卡上能量才返回；否则返回 null（默认支付即可）。
+ */
+function paymentSources(
+  view: SeasonsGameView,
+  seat: number,
+  cost: Partial<Record<Element, number>>,
+): SeasonsElementSource[] | null {
+  const player = view.players[seat];
+  if (!player) return null;
+  const plan: SeasonsElementSource[] = [];
+  let usedCard = false;
+  for (const element of ELEMENTS) {
+    let need = Math.max(0, Math.floor(cost[element] ?? 0));
+    if (need === 0) continue;
+    for (const card of reserveCards(view, seat)) {
+      if (need === 0) break;
+      const stored = Math.max(0, Math.floor(card.stored?.[element] ?? 0));
+      const take = Math.min(need, stored);
+      for (let slot = 0; slot < take; slot += 1) {
+        plan.push({ element, source: 'card', cardUid: card.u, slot });
+      }
+      if (take > 0) usedCard = true;
+      need -= take;
+    }
+    const reserve = Math.max(0, Math.floor(player.energies[element] ?? 0));
+    const take = Math.min(need, reserve);
+    for (let slot = 0; slot < take; slot += 1) plan.push({ element, source: 'reserve', slot });
+    need -= take;
+    if (need > 0) return null;
+  }
+  return usedCard ? plan : null;
+}
 
 /** 按 min–max 种不同元素声明灵活费用；只用 view 可见的储备能量。 */
 function flexibleDeclarations(
@@ -484,7 +627,8 @@ function summonCandidates(view: SeasonsGameView, seat: number): SeasonsAction[] 
   const out: SeasonsAction[] = [];
   for (const card of player.hand) {
     if (card.summonError !== undefined) continue;
-    if (NON_HAND_SUMMON_CARDS.has(card.i) || CONDITIONAL_SUMMON_CARDS.has(card.i)) continue;
+    if (NON_HAND_SUMMON_CARDS.has(card.i)) continue;
+    if (!canSummonConditional(view, seat, card)) continue;
     const def = CARD_BY_ID.get(card.i);
     if (!def) continue;
     const flex = def.costFlexible;
@@ -502,6 +646,90 @@ function summonCandidates(view: SeasonsGameView, seat: number): SeasonsAction[] 
       out.push({ type: 'summon', cardUid: card.u, paidElements });
     }
   }
+  return out;
+}
+
+/** 一张场牌的激活能力 key；无 key 的用 default（发动作时省略 abilityKey）。 */
+function activationKeys(card: SeasonsCardView): string[] {
+  const def = CARD_BY_ID.get(card.printedId ?? card.i);
+  const keys = (def?.effect?.abilities ?? [])
+    .filter((ability) => ability.kind === 'activation_ability')
+    .map((ability) => ability.key)
+    .filter((key): key is string => typeof key === 'string' && key.length > 0);
+  return keys.length > 0 ? keys : ['default'];
+}
+
+function activateCandidates(view: SeasonsGameView, seat: number): SeasonsAction[] {
+  const player = view.players[seat];
+  if (!player) return [];
+  const out: SeasonsAction[] = [];
+  for (const card of player.played) {
+    const errors = card.activationErrors;
+    // 字段只在本回合本人可激活时出现；空对象表示所有能力都通过预检。
+    if (errors === undefined) continue;
+    for (const key of activationKeys(card)) {
+      if (key in errors) continue;
+      out.push(
+        key === 'default'
+          ? { type: 'activate', cardUid: card.u }
+          : { type: 'activate', cardUid: card.u, abilityKey: key },
+      );
+    }
+  }
+  return out;
+}
+
+function transmuteCandidates(view: SeasonsGameView, seat: number): SeasonsAction[] {
+  const player = view.players[seat];
+  if (!player?.canTransmute) return [];
+  const reserve = effectiveReserve(view, seat);
+  const out: SeasonsAction[] = [];
+  for (const element of ELEMENTS) {
+    if ((reserve[element] ?? 0) <= 0) continue;
+    out.push({ type: 'transmute', element });
+    const cost: Partial<Record<Element, number>> = { [element]: 1 };
+    const plan = paymentSources(view, seat, cost);
+    if (plan) out.push({ type: 'transmute', element, paidSources: plan });
+  }
+  return out;
+}
+
+const BADGE_LIMIT = 3;
+
+function badgeCandidates(view: SeasonsGameView, seat: number): SeasonsAction[] {
+  const player = view.players[seat];
+  if (!player || player.badgesUsed >= BADGE_LIMIT) return [];
+  const reserve = effectiveReserve(view, seat);
+  const out: SeasonsAction[] = [];
+  const fromPairs: [Element, Element][] = [];
+  for (let i = 0; i < ELEMENTS.length; i += 1) {
+    for (let j = i; j < ELEMENTS.length; j += 1) {
+      const a = ELEMENTS[i] as Element;
+      const b = ELEMENTS[j] as Element;
+      const needA = a === b ? 2 : 1;
+      const needB = a === b ? 2 : 1;
+      if ((reserve[a] ?? 0) >= needA && (reserve[b] ?? 0) >= needB) fromPairs.push([a, b]);
+    }
+  }
+  const toPairs: [Element, Element][] = [
+    ['water', 'air'],
+    ['fire', 'earth'],
+    ['water', 'fire'],
+    ['air', 'earth'],
+  ];
+  for (const from of fromPairs.slice(0, 6)) {
+    for (const to of toPairs) {
+      out.push({ type: 'use-badge', badgeType: 1, fromElements: from, toElements: to });
+    }
+    const cost: Partial<Record<Element, number>> = {};
+    for (const element of from) cost[element] = (cost[element] ?? 0) + 1;
+    const plan = paymentSources(view, seat, cost);
+    if (plan) {
+      out.push({ type: 'use-badge', badgeType: 1, fromElements: from, toElements: toPairs[0]!, paidSources: plan });
+    }
+  }
+  out.push({ type: 'use-badge', badgeType: 2 });
+  out.push({ type: 'use-badge', badgeType: 3 });
   return out;
 }
 
@@ -525,7 +753,13 @@ export function generateCandidates(view: SeasonsGameView, seat: number): Seasons
   } else if (view.turnOwner === null) {
     actions = diceCandidates(view);
   } else if (view.turnOwner === seat) {
-    actions = [...summonCandidates(view, seat), { type: 'end-turn' }];
+    actions = [
+      ...summonCandidates(view, seat),
+      ...activateCandidates(view, seat),
+      ...transmuteCandidates(view, seat),
+      ...badgeCandidates(view, seat),
+      { type: 'end-turn' },
+    ];
   } else {
     actions = [];
   }

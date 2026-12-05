@@ -1,0 +1,212 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`pendingChoice golden > branch 有稳定候选 1`] = `
+[
+  {
+    "choice": {
+      "id": "gauge",
+    },
+    "type": "resolve-choice",
+  },
+  {
+    "choice": {
+      "id": "normal",
+    },
+    "type": "resolve-choice",
+  },
+]
+`;
+
+exports[`pendingChoice golden > branch:steadfast_die 有稳定候选 1`] = `
+[
+  {
+    "choice": {
+      "id": "energy",
+    },
+    "type": "resolve-choice",
+  },
+  {
+    "choice": {
+      "id": "gauge",
+    },
+    "type": "resolve-choice",
+  },
+  {
+    "choice": {
+      "id": "normal",
+    },
+    "type": "resolve-choice",
+  },
+  {
+    "choice": {
+      "id": "transmute",
+    },
+    "type": "resolve-choice",
+  },
+]
+`;
+
+exports[`pendingChoice golden > card_list 有稳定候选 1`] = `
+[
+  {
+    "choice": [
+      301,
+    ],
+    "type": "resolve-choice",
+  },
+]
+`;
+
+exports[`pendingChoice golden > card_pick 有稳定候选 1`] = `
+[
+  {
+    "choice": {
+      "uid": 303,
+    },
+    "type": "resolve-choice",
+  },
+  {
+    "choice": {
+      "uid": 304,
+    },
+    "type": "resolve-choice",
+  },
+]
+`;
+
+exports[`pendingChoice golden > element_alloc 有稳定候选 1`] = `
+[
+  {
+    "choice": {
+      "air": 0,
+      "earth": 0,
+      "fire": 0,
+      "water": 2,
+    },
+    "type": "resolve-choice",
+  },
+]
+`;
+
+exports[`pendingChoice golden > element_multi 有稳定候选 1`] = `
+[
+  {
+    "choice": [
+      "water",
+      "air",
+    ],
+    "type": "resolve-choice",
+  },
+]
+`;
+
+exports[`pendingChoice golden > element_pick 有稳定候选 1`] = `
+[
+  {
+    "choice": {
+      "element": "earth",
+    },
+    "type": "resolve-choice",
+  },
+  {
+    "choice": {
+      "element": "water",
+    },
+    "type": "resolve-choice",
+  },
+]
+`;
+
+exports[`pendingChoice golden > energy_discard 有稳定候选 1`] = `
+[
+  {
+    "choice": {
+      "air": 1,
+      "earth": 0,
+      "fire": 0,
+      "water": 1,
+    },
+    "type": "resolve-choice",
+  },
+]
+`;
+
+exports[`pendingChoice golden > energy_swap 有稳定候选 1`] = `
+[
+  {
+    "choice": {
+      "air": 2,
+      "earth": 0,
+      "fire": 1,
+      "water": 2,
+    },
+    "type": "resolve-choice",
+  },
+]
+`;
+
+exports[`pendingChoice golden > month_advance 有稳定候选 1`] = `
+[
+  {
+    "choice": {
+      "direction": "forward",
+      "steps": 1,
+    },
+    "type": "resolve-choice",
+  },
+  {
+    "choice": {
+      "direction": "forward",
+      "steps": 2,
+    },
+    "type": "resolve-choice",
+  },
+  {
+    "choice": {
+      "direction": "forward",
+      "steps": 3,
+    },
+    "type": "resolve-choice",
+  },
+]
+`;
+
+exports[`pendingChoice golden > multi_player_pick 有稳定候选 1`] = `
+[
+  {
+    "choice": {
+      "uid": 305,
+    },
+    "type": "resolve-choice",
+  },
+  {
+    "choice": {
+      "uid": 306,
+    },
+    "type": "resolve-choice",
+  },
+]
+`;
+
+exports[`pendingChoice golden > sacrifice_cards 有稳定候选 1`] = `
+[
+  {
+    "choice": [
+      201,
+      202,
+      101,
+    ],
+    "type": "resolve-choice",
+  },
+  {
+    "choice": {
+      "uids": [
+        201,
+        202,
+        101,
+      ],
+    },
+    "type": "resolve-choice",
+  },
+]
+`;

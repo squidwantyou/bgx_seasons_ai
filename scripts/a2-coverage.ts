@@ -27,6 +27,7 @@ const policy = {
   },
 };
 const choiceKinds = new Map<string, number>();
+const choiceKeys = new Map<string, number>();
 const actionTypes = new Map<string, number>();
 const phases = new Map<string, number>();
 
@@ -35,6 +36,8 @@ const generator = (view: SeasonsGameView, seat: number): SeasonsAction[] => {
   phases.set(phase, (phases.get(phase) ?? 0) + 1);
   if (view.pendingChoice) {
     choiceKinds.set(view.pendingChoice.kind, (choiceKinds.get(view.pendingChoice.kind) ?? 0) + 1);
+    const key = `${view.pendingChoice.kind}:${view.pendingChoice.key}`;
+    choiceKeys.set(key, (choiceKeys.get(key) ?? 0) + 1);
   }
   const candidates = generateCandidates(view, seat);
   for (const action of candidates) {
@@ -57,6 +60,7 @@ process.stdout.write(
       games,
       durationMs: Math.round(performance.now() - startedAt),
       choiceKinds: sorted(choiceKinds),
+      choiceKeys: sorted(choiceKeys),
       actionTypes: sorted(actionTypes),
       chosenTypes: sorted(chosenTypes),
       phases: sorted(phases),
