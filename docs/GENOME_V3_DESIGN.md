@@ -222,6 +222,10 @@ timeBias[s]    = shrink(mean_margin(s) - baseline, count(s), k=200) * 0.5
 
 **禁止用验证 seed。**
 
+**Stage 0 实测（2026-12-05）**：`pnpm warmstart --games 10000 --seed-base 1`，heuristic-v1 vs random/greedy（训练 seed 1..5000 × 两个座位），单进程 **919s**、峰值 RSS **158MB**、**729,367** 条观测；cardTime 非零 600 个、平均绝对值 1.0878，timeBias 从 -0.2153（第 2 季）到 +0.1544（第 11 季）。生成的 genome id `3804928f6468334c`，落在 `data/warmstart/genome.json`，报告 `data/warmstart/report.json`。
+
+1000 局验证（seedBase 200000，未参与统计）：默认 genome **86.7%**（random 90.6%、greedy 82.8%、avgMargin 52.76），warm genome **88.4%**（random 91.2%、greedy 85.6%、avgMargin 56.08），**+1.7 个百分点且两类对手都不退化**。注意早先 60 局 baseline 报的 80.0% 是小样本噪声，1000 局才是可比的基线。
+
 ### Stage A–F
 
 | 阶段 | 解冻内容 | 数量 | 种群 | 每 genome 局数 | 代数 | 对局数 | 预估 |
@@ -300,7 +304,7 @@ fitness = winRate + 0.005 * avgMargin
 5. **验证不退化**：每段 champion 的验证 winRate 不低于上一段；测试集只在最后看一次。
 6. **性能**：单次决策 p95 < 50ms（macro O(1)，pair O(上下文×8)）。
 
-**实现进度（2026-12-05）**：schema 3 注册表（`src/policy/schema3.ts`）已落地；`src/policy/features-v3.ts` 适配层与 `test/zero-interaction.test.ts` 已通过（默认 genome 与 v1 在 >500 个真实候选上逐项一致，4 个 seed 的对局 trace/state hash 完全一致）；尚未接 A2/A1 默认路径，也未开始 Stage 0 warm start。
+**实现进度（2026-12-05）**：schema 3 注册表（`src/policy/schema3.ts`）已落地；`src/policy/features-v3.ts` 适配层与 `test/zero-interaction.test.ts` 已通过（默认 genome 与 v1 在 >500 个真实候选上逐项一致，4 个 seed 的对局 trace/state hash 完全一致）；**Stage 0 warm start 已完成**（10k 局、warm genome 验证 88.4% vs 默认 86.7%，见 §7）；尚未接 A2/A1 默认路径，未开始 Stage A。
 
 ## 10. 已定与待定
 

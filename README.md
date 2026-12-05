@@ -2,7 +2,7 @@
 
 在 BGX 上对局的**四季 AI**。**独立于 BGX 仓库**，不修改 `boardgamex` / `bgx_seasons`。
 
-当前状态：**P0 脚手架 + P1 A2 主循环 + P2 普通动作 + P3 完整动作/选择 + P4 启发式策略 v1 + P5 进化自对弈 + P6 A1 真协议 runner + P7 契约/晋升 + P8 运营化 已完成（30 分钟 4 房 soak 通过；24h soak 待按手册跑）；Genome v3 注册表 + 打分适配层已落地，尚未接默认决策路径**（2026-12-05）。
+当前状态：**P0 脚手架 + P1 A2 主循环 + P2 普通动作 + P3 完整动作/选择 + P4 启发式策略 v1 + P5 进化自对弈 + P6 A1 真协议 runner + P7 契约/晋升 + P8 运营化 已完成（30 分钟 4 房 soak 通过；24h soak 待按手册跑）；Genome v3 注册表 + 打分适配层 + Stage 0 warm start 已落地（10k 局，warm genome 验证 88.4% vs 默认 86.7%），尚未接默认决策路径、未开始 Stage A**（2026-12-05）。
 
 - 技术方案：A3 = A2 进程内批量自对弈训练 + A1 真协议 socket 对局验证，共用 view-only 策略与候选生成。
 - 首个目标：二人四季（seasons 2p），8 bots / 4 局并发。
@@ -38,6 +38,7 @@ pnpm a1 --games 1 --policy-dir data/policies/seasons-2p       # 用 current 参�
 pnpm arena --minutes 30 --seed soak --out-dir data/soak       # 4 房常驻循环 + 指标 JSONL
 pnpm soak:report --metrics data/soak/metrics.jsonl            # 汇总 RSS/非法/生产延迟/DB 增长
 pnpm genome3                                        # Genome v3 注册表（2699 基因）；--json / --out 导出
+pnpm warmstart --games 10000 --seed-base 1 --out-dir data/warmstart  # Stage 0 warm start + 验证
 ```
 
 - `src/engine/a2.ts`：单局 A2 主循环（view-only 决策，非法动作直接抛错）。
@@ -46,6 +47,7 @@ pnpm genome3                                        # Genome v3 注册表（2699
 - `scripts/a2-coverage.ts`：统计自对弈实际触发的 `pendingChoice` / key / 动作类型（自然对局覆盖 9/11 种 choice，11/11 由 golden 测试覆盖）。
 - `src/policy/features.ts` + `heuristic.ts`：view-only 加权启发式（heuristic-v1），所有特征折算为终局得分；`greedy.ts` 是只看出牌的 baseline。
 - `src/policy/schema3.ts` + `features-v3.ts` + `heuristic-v3.ts`：2699 基因注册表与 v3 打分适配层（cardTime 12 季、macro 9 动作组、pair 低秩）；默认 genome 与 v1 逐候选/逐局零交互等价，已由 `test/zero-interaction.test.ts` 覆盖，尚未接 A2/A1 默认路径。
+- `src/policy/warmstart.ts` + `scripts/warmstart.ts`：Stage 0 warm start，用 heuristic-v1 对 random/greedy 跑训练 seed，按“牌×季节”最终分差的 shrink 估计初始化 cardTime/timeBias（macro/pair 置 0）；10k 局单进程 **919s**、峰值 RSS **158MB**、729,367 条观测；warm genome `3804928f6468334c` 在 1000 局验证集 **88.4%**（默认 genome 86.7%），random 91.2%、greedy 85.6%。
 - `scripts/evaluate.ts`：heuristic 对 random/greedy 的 1000 局评估（座位交替、决策耗时 p50/p95/p99）。P4 实测：对 random **91.05%**、对 greedy **81.6%**，决策 p95 **0.016ms**。
 - `src/a1/`：账号注册/登录 + cookie jar（600）、HTTP + Socket.IO、建房/加入/开局/join、行动门控、actionId 幂等重发、错误重试、断线重连、watchdog、4 房并发调度。P6 实测：训练服 20 局 **0 失败 / 0 非法**、40s；强制断线 1 次后继续；watchdog 能在 5s 无 view 后 abort。
 - `src/policy/decide.ts`：A1 与 parity 共用的 `decideAction`（候选生成 + 剔除非法 + 策略决策 + 动作必须在候选内）。

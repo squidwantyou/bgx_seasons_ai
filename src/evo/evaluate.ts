@@ -7,10 +7,12 @@
 import { runA2Game } from '../engine/a2.js';
 import { GreedyPolicy } from '../policy/greedy.js';
 import { HeuristicPolicy } from '../policy/heuristic.js';
+import { HeuristicPolicyV3 } from '../policy/heuristic-v3.js';
 import { defaultParams, type SeasonsParams } from '../policy/params.js';
 import { RandomLegalPolicy } from '../policy/random.js';
 import type { SeasonsPolicy } from '../policy/types.js';
 import type { Genome } from './genome.js';
+import type { GenomeV3 } from '../policy/schema3.js';
 
 export type OpponentName = 'random' | 'greedy';
 
@@ -62,10 +64,13 @@ export interface EvaluateOptions {
   readonly maxSteps?: number;
 }
 
-export function evaluateGenome(genome: Genome, options: EvaluateOptions): GenomeScore {
+function evaluatePolicy(
+  policy: SeasonsPolicy,
+  params: SeasonsParams,
+  options: EvaluateOptions,
+): GenomeScore {
   const opponents = options.opponents ?? defaultOpponents();
   const pairs = Math.ceil(options.games / (2 * opponents.length));
-  const policy = new HeuristicPolicy();
   const totals = emptyScore();
   const byOpponent = {} as Record<OpponentName, { games: number; wins: number; losses: number; draws: number }>;
   for (const opponent of opponents) byOpponent[opponent.name] = emptyScore();
@@ -78,7 +83,7 @@ export function evaluateGenome(genome: Genome, options: EvaluateOptions): Genome
         const result = runA2Game({
           seed,
           policy,
-          params: genome.params,
+          params,
           opponent: opponent.policy,
           opponentParams: defaultParams(),
           focusSeat,
@@ -116,6 +121,14 @@ export function evaluateGenome(genome: Genome, options: EvaluateOptions): Genome
     },
     fitness: winRate + avgMargin * 0.005,
   };
+}
+
+export function evaluateGenome(genome: Genome, options: EvaluateOptions): GenomeScore {
+  return evaluatePolicy(new HeuristicPolicy(), genome.params, options);
+}
+
+export function evaluateGenomeV3(genome: GenomeV3, options: EvaluateOptions): GenomeScore {
+  return evaluatePolicy(new HeuristicPolicyV3(genome.params), defaultParams(), options);
 }
 
 export function paramsOf(genome: Genome): SeasonsParams {
