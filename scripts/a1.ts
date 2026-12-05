@@ -6,6 +6,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { loadConfig } from '../src/config.js';
+import { assertEngineLock } from '../src/contract/engine-lock.js';
 import { createLogger } from '../src/logger.js';
 import { A1Client } from '../src/a1/client.js';
 import { ensureAccountsFile, provisionAccount } from '../src/a1/accounts.js';
@@ -13,6 +14,7 @@ import { runArena } from '../src/a1/runner.js';
 import { HeuristicPolicy } from '../src/policy/heuristic.js';
 import { RandomLegalPolicy } from '../src/policy/random.js';
 import { defaultParams, parseParams, type SeasonsParams } from '../src/policy/params.js';
+import { loadCurrent, paramsId } from '../src/policy/store.js';
 import { readFileSync } from 'node:fs';
 
 function arg(name: string, fallback: string): string {
@@ -40,16 +42,27 @@ const cookieDir = arg('--cookies', 'data/cookies');
 const out = arg('--out', 'data/a1.json');
 const policyName = arg('--policy', 'heuristic');
 const paramsPath = arg('--params', '');
+const policyDir = arg('--policy-dir', '');
 const actionTimeoutMs = intArg('--timeout', 5000);
 const watchdogMs = intArg('--watchdog', 45000);
 
 const config = loadConfig(process.env, { cwd: process.cwd() });
 const logger = createLogger({ level: config.logLevel, base: { component: 'a1' } });
 
+const lock = await assertEngineLock(arg('--lock', 'engine.lock.json'), config.engineDir);
+const engine = {
+  package: '@bgx/seasons',
+  version: lock.packageVersion,
+  commit: lock.commit,
+  engineSha256: lock.engineSha256,
+};
+
 const accounts = ensureAccountsFile(accountsPath, 8);
+const current = policyDir ? loadCurrent(policyDir, engine) : null;
 const params: SeasonsParams = paramsPath
   ? parseParams(JSON.parse(readFileSync(paramsPath, 'utf8')))
-  : defaultParams();
+  : current?.version.params ?? defaultParams();
+const policySource = paramsPath ? 'file' : current ? 'current' : 'default';
 
 const clients: A1Client[] = [];
 for (const account of accounts) {
@@ -63,6 +76,13 @@ for (const account of accounts) {
 }
 
 const policy = policyName === 'random' ? new RandomLegalPolicy() : new HeuristicPolicy();
+logger.info('policy.canary', {
+  id: paramsId(params),
+  source: policySource,
+  policy: policy.id,
+  engine: { version: engine.version, engineSha256: engine.engineSha256, commit: engine.commit },
+  ...(current ? { previous: current.pointer.previous } : {}),
+});
 logger.info('arena.start', { baseUrl, games, concurrency, policy: policy.id, accounts: clients.length });
 
 const summary = await runArena({

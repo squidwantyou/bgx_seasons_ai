@@ -4,12 +4,12 @@
  * 职责：建房/加入/开局、join、行动门控、actionId 幂等重发、错误重试、
  * 重连、watchdog。策略与候选生成与 A2 共用。
  */
-import { createRng } from '../rng.js';
 import type { SeasonsAction, SeasonsGameView } from '@bgx/seasons/protocol/seasons';
 import type { MatchView } from '@bgx/protocol';
-import { generateCandidates, stableStringify } from '../policy/candidates.js';
+import { stableStringify } from '../policy/candidates.js';
+import { decideAction, type DecidedAction } from '../policy/decide.js';
 import type { SeasonsParams } from '../policy/params.js';
-import type { PolicyDecision, SeasonsPolicy } from '../policy/types.js';
+import type { SeasonsPolicy } from '../policy/types.js';
 import type { A1Client } from './client.js';
 import { HttpError } from './http.js';
 
@@ -228,24 +228,13 @@ export class A1Room {
   private act(view: MatchView, seat: number): void {
     const game = gameOf(view);
     if (!game) return;
-    let candidates: SeasonsAction[];
+    let decided: DecidedAction;
     try {
-      candidates = generateCandidates(game, seat).filter((action) => !this.excluded.has(stableStringify(action)));
-    } catch (error) {
-      this.fail(error instanceof Error ? error : new Error(String(error)));
-      return;
-    }
-    if (candidates.length === 0) {
-      this.fail(new Error(`seed=${this.options.seed} seat=${seat} version=${view.version} 没有合法候选`));
-      return;
-    }
-    let decision: PolicyDecision;
-    try {
-      decision = this.options.policy.decide(game, candidates, {
-        seat,
-        rng: createRng(`${this.options.seed}:${this.matchId}:${seat}:${view.version}:${this.seq}`),
+      decided = decideAction(game, seat, {
+        policy: this.options.policy,
         params: this.options.params,
-        policyId: this.options.policy.id,
+        rngSeed: `${this.options.seed}:${this.matchId}:${seat}:${view.version}:${this.seq}`,
+        excluded: this.excluded,
       });
     } catch (error) {
       this.fail(error instanceof Error ? error : new Error(String(error)));
@@ -257,7 +246,7 @@ export class A1Room {
       this.debug('stall', { actionCount: this.actionCount });
       return;
     }
-    const action = decision.action;
+    const action = decided.decision.action;
     this.send(seat, action, view.version);
   }
 

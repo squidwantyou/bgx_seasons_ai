@@ -13,6 +13,7 @@ import { actorOf } from './actor.js';
 import { generateCandidates, stableStringify } from '../policy/candidates.js';
 import { defaultParams, type SeasonsParams } from '../policy/params.js';
 import type { SeasonsPolicy } from '../policy/types.js';
+import type { DecisionTrace } from '../policy/decide.js';
 
 export interface A2RunOptions {
   readonly seed: string;
@@ -29,6 +30,8 @@ export interface A2RunOptions {
   readonly opponentParams?: SeasonsParams;
   /** 主策略执座位（默认 0）；另一座位用 opponent */
   readonly focusSeat?: 0 | 1;
+  /** 每步决策回调（parity 采样用）；不改变对局 */
+  readonly onDecision?: (trace: DecisionTrace) => void;
 }
 
 export interface A2GameResult {
@@ -137,6 +140,15 @@ export function runA2Game(options: A2RunOptions): A2GameResult {
         action: decision.action,
       });
     }
+    options.onDecision?.({
+      seed: options.seed,
+      seq,
+      actor,
+      view,
+      candidates,
+      decision,
+      rngSeed: `${options.seed}:policy:${seq}`,
+    });
 
     const reduced = seasons.reduce(state, actor, decision.action, {
       now: 0,

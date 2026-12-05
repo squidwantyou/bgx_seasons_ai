@@ -17,7 +17,9 @@
     "a2": "tsx --tsconfig tsconfig.runtime.json scripts/a2.ts",
     "evaluate": "tsx --tsconfig tsconfig.runtime.json scripts/evaluate.ts",
     "evolve": "tsx --tsconfig tsconfig.runtime.json scripts/evolve.ts",
-    "a1": "tsx --tsconfig tsconfig.runtime.json scripts/a1.ts"
+    "a1": "tsx --tsconfig tsconfig.runtime.json scripts/a1.ts",
+    "promote": "tsx --tsconfig tsconfig.runtime.json scripts/promote.ts",
+    "parity": "tsx --tsconfig tsconfig.runtime.json scripts/parity.ts"
   },
   "dependencies": {
     "@bgx/game-kit": "link:../boardgamex/packages/game-kit",
