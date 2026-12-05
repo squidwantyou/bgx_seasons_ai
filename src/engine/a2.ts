@@ -23,6 +23,12 @@ export interface A2RunOptions {
   readonly candidateGenerator?: (view: SeasonsGameView, seat: number) => SeasonsAction[];
   /** 保留逐步动作，便于复现问题（默认不保留） */
   readonly keepTrace?: boolean;
+  /** 对手策略；不传则两侧都用 policy（自对弈） */
+  readonly opponent?: SeasonsPolicy;
+  /** 对手参数（仅 opponent 生效）；默认 defaultParams() */
+  readonly opponentParams?: SeasonsParams;
+  /** 主策略执座位（默认 0）；另一座位用 opponent */
+  readonly focusSeat?: 0 | 1;
 }
 
 export interface A2GameResult {
@@ -30,12 +36,19 @@ export interface A2GameResult {
   readonly steps: number;
   readonly winner: number | null;
   readonly draw: boolean;
+  /** 按座位号排列的终局比分 */
   readonly scores: readonly number[];
   readonly rankings: ReturnType<NonNullable<typeof seasons.rankings>>;
   readonly finalStateHash: string;
   readonly traceHash: string;
   readonly durationMs: number;
   readonly trace?: readonly { seat: number; action: SeasonsAction }[];
+}
+
+function scoresBySeat(result: NonNullable<SeasonsState['result']>): number[] {
+  const scores = [0, 0];
+  for (const player of result.players) scores[player.seat] = player.score;
+  return scores;
 }
 
 function stateHash(state: SeasonsState): string {
@@ -51,6 +64,8 @@ function traceHashOf(trace: readonly { seat: number; action: SeasonsAction }[]):
 export function runA2Game(options: A2RunOptions): A2GameResult {
   const startedAt = performance.now();
   const params = options.params ?? defaultParams();
+  const opponentParams = options.opponentParams ?? defaultParams();
+  const focusSeat = options.focusSeat ?? 0;
   const maxSteps = options.maxSteps ?? 20_000;
   const candidatesOf = options.candidateGenerator ?? generateCandidates;
   const trace: { seat: number; action: SeasonsAction }[] = [];
@@ -98,11 +113,14 @@ export function runA2Game(options: A2RunOptions): A2GameResult {
       });
     }
 
-    const decision = options.policy.decide(view, candidates, {
+    const isFocus = options.opponent === undefined || actor === focusSeat;
+    const decisionPolicy = isFocus ? options.policy : options.opponent;
+    if (!decisionPolicy) throw new AppError('ERR_RULES', '缺少对手策略', { seed: options.seed });
+    const decision = decisionPolicy.decide(view, candidates, {
       seat: actor,
       rng: createRng(`${options.seed}:policy:${seq}`),
-      params,
-      policyId: options.policy.id,
+      params: isFocus ? params : opponentParams,
+      policyId: decisionPolicy.id,
     });
     if (decision.candidateIndex < 0 || decision.candidateIndex >= candidates.length) {
       throw new AppError('ERR_RULES', '策略返回的 candidateIndex 越界', {
@@ -154,7 +172,7 @@ export function runA2Game(options: A2RunOptions): A2GameResult {
     steps: seq,
     winner: result.winner,
     draw: result.draw,
-    scores: result.players.map((player) => player.score),
+    scores: scoresBySeat(result),
     rankings: rankingsOf(state),
     finalStateHash: stateHash(state),
     traceHash: traceHashOf(trace),

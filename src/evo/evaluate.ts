@@ -1,0 +1,123 @@
+/**
+ * genome 评估：固定 seed 集合、座位交替、对手轮换。
+ *
+ * 训练与验证使用不同 seedBase（SPEC：训练 1..100000，验证 200000..299999），
+ * 调用方负责保证两个集合不重叠。
+ */
+import { runA2Game } from '../engine/a2.js';
+import { GreedyPolicy } from '../policy/greedy.js';
+import { HeuristicPolicy } from '../policy/heuristic.js';
+import { defaultParams, type SeasonsParams } from '../policy/params.js';
+import { RandomLegalPolicy } from '../policy/random.js';
+import type { SeasonsPolicy } from '../policy/types.js';
+import type { Genome } from './genome.js';
+
+export type OpponentName = 'random' | 'greedy';
+
+export interface OpponentSpec {
+  readonly name: OpponentName;
+  readonly policy: SeasonsPolicy;
+}
+
+export interface OpponentScore {
+  readonly games: number;
+  readonly wins: number;
+  readonly losses: number;
+  readonly draws: number;
+  readonly winRate: number;
+}
+
+export interface GenomeScore {
+  readonly games: number;
+  readonly wins: number;
+  readonly losses: number;
+  readonly draws: number;
+  readonly winRate: number;
+  readonly avgMargin: number;
+  readonly byOpponent: Readonly<Record<OpponentName, OpponentScore>>;
+  /** 适应度：胜率为主，分差只做微小 tie-break */
+  readonly fitness: number;
+}
+
+export function defaultOpponents(): readonly OpponentSpec[] {
+  return [
+    { name: 'random', policy: new RandomLegalPolicy() },
+    { name: 'greedy', policy: new GreedyPolicy() },
+  ];
+}
+
+function emptyScore(): { games: number; wins: number; losses: number; draws: number } {
+  return { games: 0, wins: 0, losses: 0, draws: 0 };
+}
+
+function withRate(score: { games: number; wins: number; losses: number; draws: number }): OpponentScore {
+  return { ...score, winRate: score.games === 0 ? 0 : score.wins / score.games };
+}
+
+export interface EvaluateOptions {
+  /** 总对局数（会向上取整到 2 × 对手数 的倍数） */
+  readonly games: number;
+  readonly seedBase: number;
+  readonly opponents?: readonly OpponentSpec[];
+  readonly maxSteps?: number;
+}
+
+export function evaluateGenome(genome: Genome, options: EvaluateOptions): GenomeScore {
+  const opponents = options.opponents ?? defaultOpponents();
+  const pairs = Math.ceil(options.games / (2 * opponents.length));
+  const policy = new HeuristicPolicy();
+  const totals = emptyScore();
+  const byOpponent = {} as Record<OpponentName, { games: number; wins: number; losses: number; draws: number }>;
+  for (const opponent of opponents) byOpponent[opponent.name] = emptyScore();
+  let marginSum = 0;
+
+  for (let pair = 0; pair < pairs; pair += 1) {
+    for (const opponent of opponents) {
+      for (const focusSeat of [0, 1] as const) {
+        const seed = String(options.seedBase + pair);
+        const result = runA2Game({
+          seed,
+          policy,
+          params: genome.params,
+          opponent: opponent.policy,
+          opponentParams: defaultParams(),
+          focusSeat,
+          maxSteps: options.maxSteps ?? 5000,
+        });
+        const bucket = byOpponent[opponent.name];
+        bucket.games += 1;
+        totals.games += 1;
+        if (result.draw) {
+          bucket.draws += 1;
+          totals.draws += 1;
+        } else if (result.winner === focusSeat) {
+          bucket.wins += 1;
+          totals.wins += 1;
+        } else {
+          bucket.losses += 1;
+          totals.losses += 1;
+        }
+        const myScore = result.scores[focusSeat] ?? 0;
+        const theirScore = result.scores[1 - focusSeat] ?? 0;
+        marginSum += myScore - theirScore;
+      }
+    }
+  }
+
+  const winRate = totals.games === 0 ? 0 : totals.wins / totals.games;
+  const avgMargin = totals.games === 0 ? 0 : marginSum / totals.games;
+  return {
+    ...totals,
+    winRate,
+    avgMargin,
+    byOpponent: {
+      random: withRate(byOpponent.random),
+      greedy: withRate(byOpponent.greedy),
+    },
+    fitness: winRate + avgMargin * 0.005,
+  };
+}
+
+export function paramsOf(genome: Genome): SeasonsParams {
+  return genome.params;
+}
