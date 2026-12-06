@@ -26,7 +26,13 @@
     "warmstart": "tsx --tsconfig tsconfig.runtime.json scripts/warmstart.ts",
     "evolve:v3": "tsx --tsconfig tsconfig.runtime.json scripts/evolve-v3.ts",
     "verify:champion": "tsx --tsconfig tsconfig.runtime.json scripts/verify-champion.ts",
-    "build:chushou-engine": "tsx --tsconfig tsconfig.runtime.json scripts/build-chushou-engine.ts"
+    "build:chushou-engine": "tsx --tsconfig tsconfig.runtime.json scripts/build-chushou-engine.ts",
+    "bga:import": "python3 scripts/bga_import.py --out-dir data/bga",
+    "bga:cards": "tsx --tsconfig tsconfig.runtime.json scripts/bga-card-values.ts data/bga/cards.json",
+    "bga:draft": "python3 scripts/bga_draft_model.py",
+    "bga:outcome": "python3 scripts/bga_outcome_model.py",
+    "bga:prior": "tsx --tsconfig tsconfig.runtime.json scripts/bga-prior.ts",
+    "bga:eval": "tsx --tsconfig tsconfig.runtime.json scripts/evaluate-v3.ts"
   },
   "dependencies": {
     "@bgx/game-kit": "link:../boardgamex/packages/game-kit",

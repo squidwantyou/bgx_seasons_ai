@@ -2,7 +2,7 @@
 
 在 BGX 上对局的**四季 AI**。**独立于 BGX 仓库**，不修改 `boardgamex` / `bgx_seasons`。
 
-当前状态：**P0 脚手架 + P1 A2 主循环 + P2 普通动作 + P3 完整动作/选择 + P4 启发式策略 v1 + P5 进化自对弈 + P6 A1 真协议 runner + P7 契约/晋升 + P8 运营化 已完成（30 分钟 4 房 soak 通过；24h soak 待按手册跑）；Genome v3 注册表 + 打分适配层 + Stage 0 warm start 已落地（10k 局，warm genome 验证 88.4% vs 默认 86.7%），尚未接默认决策路径、未开始 Stage A**（2026-12-05）。
+当前状态：**P0–P8 已完成**（30 分钟 4 房 soak 通过；24h soak 待按手册跑）；**Genome v3 Stage 0–E 已完成**，champion `e816f55f0506f071`，1000 局验证 **96.0%**（random 96.8%、greedy 95.2%）；已打包上线 chushou；**BGA 真实对局已导入并筛出候选**（胜负先验 scale 2，2000 局对 champion **55.47%**，对 random 96.4%、greedy 95.5%）（2026-12-06）。
 
 - 技术方案：A3 = A2 进程内批量自对弈训练 + A1 真协议 socket 对局验证，共用 view-only 策略与候选生成。
 - 首个目标：二人四季（seasons 2p），8 bots / 4 局并发。
@@ -86,6 +86,8 @@ pnpm verify:champion --champion data/evolve-v3/champion.json --games 1000 --seed
 
 `pnpm genome3` 打印基因注册表；`pnpm warmstart` 做 Stage 0 warm start；`pnpm evolve:v3` 跑 Stage A–E（每代写 `data/evolve-v3/checkpoint.json`，可 `--resume`）。
 
+Stage A–E 最终结果：A base 317（96.1%，accepted）、B 牌残差+timeBias（95.5%，rejected）、C cardTime 1140（95.9%，accepted）、D macro 90（96.0%，accepted）、E pair 1140（96.0%，accepted，与 D 同 genome）。最终 champion `e816f55f0506f071`；1000 局验证 96.0%、0 失败，A–E 合计约 11.3h、峰值 RSS 约 260MB。产物在 `data/evolve-v3/`（gitignore）。
+
 ## 部署到 chushou
 
 `chushou`（小触手）用打包好的单文件引擎上线，不直接跑本仓库源码：
@@ -102,7 +104,22 @@ pnpm build:chushou-engine
 
 `engine.mjs` 由 `src/chushou/engine-entry.ts` esbuild 打包，包含候选生成、v3 打分、
 genome 校验；`genome.json` 是纯参数。当前 champion `e816f55f0506f071` 已上线，
-在 chushou 仓库 `src/games/seasons/` 下。
+在 chushou 仓库 `src/games/seasons/` 下；BGA 先验候选 `5bf8030e11bfb055` 也通过
+`genome.json` 热加载替换，无需重启。
+
+## BGA 真实对局
+
+`alpha_seasons.tar.bz2` 里有 5,955 个 BoardGameArena 四季对局。用流式导入（不整包解压）提取人类 draft 偏好与卡牌→胜负先验，再注入 Genome v3、在 A2 里和 champion 对打。完整数据审计、JSON 结构、卡牌映射、模型指标与复现命令见 [`docs/BGA_DATA.md`](docs/BGA_DATA.md)。
+
+```bash
+pnpm bga:import      # data/bga/{games,draft}.ndjson + summary.json
+pnpm bga:cards       # data/bga/cards.json（95 张元数据 + v3 默认 draft 分）
+pnpm bga:draft       # 人类 draft 偏好（Bradley–Terry，holdout top-1 57.2%）
+pnpm bga:outcome     # 卡牌→胜负 logistic（holdout ~67%）
+pnpm bga:eval --genome data/bga/genome-outcome-2.json --opponent champion --games 2000
+```
+
+当前候选 `data/bga/genome-outcome-2.json`（id `5bf8030e11bfb055`）：对 champion 2000 局 **55.47%**，对 random/greedy 仍为 96.4/95.5%。小比例先验有效；放大到主导 draft 会掉到 44.7%，因为会把人类爱选但当前策略打不动的高费牌塞进牌组。
 
 ## 提升路径
 

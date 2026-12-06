@@ -86,14 +86,19 @@ pnpm evaluate --games 1000 --seed champ --opponent champion
 先只在 play 阶段做，不碰 draft/organize；如果对 champion 没有 ≥3pp 提升就停。
 不要把搜索当成“一定更强”：确定化在隐藏信息下会有偏差，必须用验证集说话。
 
-### E. 人类对局复盘 / 模仿（可选，取决于数据可得性）
+### E. 人类对局复盘 / 模仿（已完成第一轮）
 
-如果能通过公开 API 拿到自己的对局回放（不读数据库、不读隐藏信息），可以：
+已把 BGA 公开对局（`alpha_seasons.tar.bz2`，5,955 局）流式导入，见 [`BGA_DATA.md`](BGA_DATA.md)：
 
-- 用人类动作做行为克隆的辅助损失；
-- 或只做评估集：看 champion 在哪些局面与人类高手分歧最大，再定向加特征。
+- 人类 draft Bradley–Terry 模型 holdout top-1 57.2%，而 v3 默认 draft 只有 25.5%，两者
+  Spearman 仅 -0.057——当前 draft 打分和人类差得很远；
+- 卡牌→胜负 logistic 的系数与人类偏好相关 0.84；
+- 把胜负先验按 scale 2 加到 champion 的 `base.cards[].draft`，A2 对 champion **2000 局
+  55.47%**，对 random/greedy 仍 96.4/95.5%，是目前唯一稳定超过旧 champion 的候选；
+- 放大先验会掉到 44.7%，说明“人类爱选”不能直接当“更强”。
 
-这一步的收益不确定，且涉及数据合规；先确认 API/规则允许，再做。
+下一步不是再加权重，而是把先验变成 **上下文模型**：`P(card | pack, 已选牌, 元素, pick 位置)`，
+作为 Stage 0 初始化或行为克隆正则；同时给胜负模型加玩家固定效应，减少“高手爱选”的混淆。
 
 ## 4. 不建议现在做
 

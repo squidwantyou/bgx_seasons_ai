@@ -27,3 +27,11 @@ arena.env
 # 测试临时目录
 .tmp/
 coverage/
+
+# BGA 原始数据（体积大，流式解析，不提交）
+alpha_seasons/
+alpha_seasons.tar.bz2
+
+# Python
+__pycache__/
+*.pyc
