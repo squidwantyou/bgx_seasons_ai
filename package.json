@@ -25,7 +25,8 @@
     "genome3": "tsx --tsconfig tsconfig.runtime.json scripts/genome3.ts",
     "warmstart": "tsx --tsconfig tsconfig.runtime.json scripts/warmstart.ts",
     "evolve:v3": "tsx --tsconfig tsconfig.runtime.json scripts/evolve-v3.ts",
-    "verify:champion": "tsx --tsconfig tsconfig.runtime.json scripts/verify-champion.ts"
+    "verify:champion": "tsx --tsconfig tsconfig.runtime.json scripts/verify-champion.ts",
+    "build:chushou-engine": "tsx --tsconfig tsconfig.runtime.json scripts/build-chushou-engine.ts"
   },
   "dependencies": {
     "@bgx/game-kit": "link:../boardgamex/packages/game-kit",
@@ -36,6 +37,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.10.5",
+    "esbuild": "^0.28.2",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "vitest": "^2.1.8"

@@ -85,3 +85,27 @@ pnpm verify:champion --champion data/evolve-v3/champion.json --games 1000 --seed
 ## Genome v3
 
 `pnpm genome3` 打印基因注册表；`pnpm warmstart` 做 Stage 0 warm start；`pnpm evolve:v3` 跑 Stage A–E（每代写 `data/evolve-v3/checkpoint.json`，可 `--resume`）。
+
+## 部署到 chushou
+
+`chushou`（小触手）用打包好的单文件引擎上线，不直接跑本仓库源码：
+
+```bash
+# 1. 重新打包 champion 与引擎到 chushou
+pnpm build:chushou-engine
+# 等价于 --out-dir /home/squid/DSH_workspace/chushou/src/games/seasons
+
+# 2. 换 genome 不需要重新打包：直接替换
+#    chushou/src/games/seasons/genome.json
+#    （适配器每 3 秒按 mtime 热加载；非法 JSON 会保留旧 genome）
+```
+
+`engine.mjs` 由 `src/chushou/engine-entry.ts` esbuild 打包，包含候选生成、v3 打分、
+genome 校验；`genome.json` 是纯参数。当前 champion `e816f55f0506f071` 已上线，
+在 chushou 仓库 `src/games/seasons/` 下。
+
+## 提升路径
+
+见 [`docs/STRENGTHENING.md`](docs/STRENGTHENING.md)：当前 96% 是对 random/greedy 的
+离线指标，不等于对人类强度；文档列出联赛自对弈、对手建模、确定化搜索、公开对局
+复盘等下一步，以及每项的验收口径。
