@@ -23,7 +23,7 @@
 
 不整包解压。`scripts/bga_import.py` 用 `tarfile` 流式读 bz2，解析完直接写 NDJSON；完整导入约 250 秒，峰值内存约 40MB。
 
-> 详细解析方法、事件表与最小解析器见 [`BGA_LOG_PARSING.md`](BGA_LOG_PARSING.md)。
+> 完整解析方法（全事件表、状态重建、单局 timeline）见 [`BGA_LOG_PARSING.md`](BGA_LOG_PARSING.md)。
 
 ## 2. JSON 结构
 
