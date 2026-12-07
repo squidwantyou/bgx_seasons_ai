@@ -48,6 +48,7 @@ function wrap(view: SeasonsGameView): MatchView {
     hostId: 'p0',
     minPlayers: 2,
     maxPlayers: 2,
+    expectedPlayers: 2,
     solo: false,
     options: {},
     you: { userId: 'p0', seat: 0, spectator: false },

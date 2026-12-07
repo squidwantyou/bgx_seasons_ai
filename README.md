@@ -126,3 +126,10 @@ pnpm bga:eval --genome data/bga/genome-outcome-2.json --opponent champion --game
 见 [`docs/STRENGTHENING.md`](docs/STRENGTHENING.md)：当前 96% 是对 random/greedy 的
 离线指标，不等于对人类强度；文档列出联赛自对弈、对手建模、确定化搜索、公开对局
 复盘等下一步，以及每项的验收口径。
+
+## Draft-only engine
+
+Draft decisions are separated from play in `src/draft/`.  The live prior scores the
+current pack (`pnpm draft:decide`), while the offline flow reconstructor uses a
+finished game's next-pack and final-deck constraints (`pnpm draft:benchmark`).
+See `docs/DRAFT.md` for the 61.9% causal vs 95.3% replay benchmark and its caveat.

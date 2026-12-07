@@ -20,6 +20,7 @@ function makeView(game: Partial<SeasonsGameView>, status: MatchView['status'] = 
     hostId: 'u1',
     minPlayers: 2,
     maxPlayers: 2,
+    expectedPlayers: 2,
     solo: false,
     options: {},
     you: { userId: 'u1', seat: 0, spectator: false },

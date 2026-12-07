@@ -32,7 +32,10 @@
     "bga:draft": "python3 scripts/bga_draft_model.py",
     "bga:outcome": "python3 scripts/bga_outcome_model.py",
     "bga:prior": "tsx --tsconfig tsconfig.runtime.json scripts/bga-prior.ts",
-    "bga:eval": "tsx --tsconfig tsconfig.runtime.json scripts/evaluate-v3.ts"
+    "bga:eval": "tsx --tsconfig tsconfig.runtime.json scripts/evaluate-v3.ts",
+    "draft:export": "python3 scripts/draft_export.py",
+    "draft:benchmark": "python3 scripts/draft_benchmark.py",
+    "draft:decide": "tsx --tsconfig tsconfig.runtime.json scripts/draft-decide.ts"
   },
   "dependencies": {
     "@bgx/game-kit": "link:../boardgamex/packages/game-kit",
