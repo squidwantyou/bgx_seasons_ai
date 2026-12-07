@@ -13,6 +13,8 @@ import { createRng } from '../rng.js';
 
 export interface SeasonsBrain {
   readonly genomeId: string;
+  /** Identifies the draft model baked into this bundle (not the genome). */
+  readonly draftPriorId: string;
   actorOf(view: SeasonsGameView): number | null;
   decide(view: SeasonsGameView, seat: number): SeasonsAction | null;
 }
@@ -42,6 +44,7 @@ export function createSeasonsBrain(input: unknown): SeasonsBrain {
 
   return {
     genomeId: genome.id,
+    draftPriorId: 'bga-winner-prior-v1',
     actorOf: actorOfView,
     decide(view, seat) {
       if (actorOfView(view) !== seat) return null;

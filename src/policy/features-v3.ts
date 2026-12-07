@@ -15,6 +15,8 @@ import type {
   SeasonsPlayerView,
 } from '@bgx/seasons/protocol/seasons';
 import { cardDefOf, estimateCard } from './features.js';
+import { DEFAULT_DRAFT_MODEL } from '../draft/default-model.js';
+import { draftCardScore } from '../draft/model.js';
 import type { GenomeV3Params, MacroFeature, MacroGroup } from './schema3.js';
 
 const ELEMENT_LIST: readonly Element[] = ['water', 'air', 'fire', 'earth'];
@@ -33,6 +35,8 @@ export interface ScoreContextV3 {
   readonly season: number;
   readonly pairByCard: ReadonlyMap<number, number>;
   readonly macroByGroup: ReadonlyMap<MacroGroup, number>;
+  /** Use the causal BGA winner prior for draft-pick (default: true). */
+  readonly draftPrior: boolean;
 }
 
 function playerOf(view: SeasonsGameView, seat: number): SeasonsPlayerView | undefined {
@@ -137,13 +141,19 @@ export function createScoreContextV3(
   view: SeasonsGameView,
   seat: number,
   params: GenomeV3Params,
+  options: { readonly draftPrior?: boolean } = {},
 ): ScoreContextV3 {
   const pairByCard = pairScores(view, seat, params);
   const macroByGroup = new Map<MacroGroup, number>();
   for (const group of Object.keys(params.macro) as MacroGroup[]) {
     macroByGroup.set(group, macroScore(view, seat, params, group));
   }
-  return { season: seasonOfMonth(view.month), pairByCard, macroByGroup };
+  return {
+    season: seasonOfMonth(view.month),
+    pairByCard,
+    macroByGroup,
+    draftPrior: options.draftPrior ?? true,
+  };
 }
 
 function contextValue(
@@ -199,7 +209,9 @@ function draftValueV3(
   return (
     energyValueV3(card, params, context) -
     estimate.cost * params.base.actions.draftCostPenalty +
-    (params.base.cards[id]?.draft ?? 0)
+    (context.draftPrior
+      ? draftCardScore(DEFAULT_DRAFT_MODEL, id)
+      : (params.base.cards[id]?.draft ?? 0))
   );
 }
 

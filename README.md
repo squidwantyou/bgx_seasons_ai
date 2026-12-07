@@ -2,7 +2,7 @@
 
 在 BGX 上对局的**四季 AI**。**独立于 BGX 仓库**，不修改 `boardgamex` / `bgx_seasons`。
 
-当前状态：**P0–P8 已完成**（30 分钟 4 房 soak 通过；24h soak 待按手册跑）；**Genome v3 Stage 0–E 已完成**，champion `e816f55f0506f071`，1000 局验证 **96.0%**（random 96.8%、greedy 95.2%）；已打包上线 chushou；**BGA 真实对局已导入并筛出候选**（胜负先验 scale 2，2000 局对 champion **55.47%**，对 random 96.4%、greedy 95.5%）（2026-12-06）。
+当前状态：**P0–P8 已完成**（30 分钟 4 房 soak 通过；24h soak 待按手册跑）；**Genome v3 Stage 0–E 已完成**，champion `e816f55f0506f071`，1000 局验证 **96.0%**（random 96.8%、greedy 95.2%）；已打包上线 chushou；**BGA 真实对局已导入，因果 draft 先验已接进季节 AI 并上线**（胜负先验 scale 2，2000 局对 champion **55.47%**，对 random 96.4%、greedy 95.5%）（2026-12-06）。
 
 - 技术方案：A3 = A2 进程内批量自对弈训练 + A1 真协议 socket 对局验证，共用 view-only 策略与候选生成。
 - 首个目标：二人四季（seasons 2p），8 bots / 4 局并发。

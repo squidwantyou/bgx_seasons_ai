@@ -40,6 +40,23 @@ winner benchmark, but a live client does not see the opponent's next pack or its
 own final deck.  The live `DraftDecisionEngine` therefore uses the prior only and
 reports the honest 61.9% / 94.5%.
 
+## Integration with the season AI
+
+`scoreActionV3` now replaces the per-card draft residual
+(`base.cards[id].draft`) with the causal model score, while keeping the energy
+value and cost penalty.  Replacing the whole draft score with the model was
+rejected: it drops to **29.75%** against the old champion because the human
+prior over-values expensive cards.  The residual replacement scores:
+
+```text
+vs old champion (1000)   53.0%
+vs random (1000)         96.8%
+vs greedy (1000)         95.1%
+```
+
+`ScoreContextV3.draftPrior` defaults to `true`; `HeuristicPolicyV3(params,
+{draftPrior:false})` restores the old genome draft score for ablation/tests.
+
 ## Commands
 
 ```bash

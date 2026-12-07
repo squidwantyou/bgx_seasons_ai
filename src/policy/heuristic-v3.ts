@@ -11,11 +11,14 @@ const EPSILON = 1e-9;
 export class HeuristicPolicyV3 implements SeasonsPolicy {
   readonly id = 'heuristic-v3';
 
-  constructor(private readonly params: GenomeV3Params) {}
+  constructor(
+    private readonly params: GenomeV3Params,
+    private readonly options: { readonly draftPrior?: boolean } = {},
+  ) {}
 
   decide(view: SeasonsGameView, candidates: readonly SeasonsAction[], ctx: DecisionContext): PolicyDecision {
     if (candidates.length === 0) throw new Error('HeuristicPolicyV3 收到空候选');
-    const context = createScoreContextV3(view, ctx.seat, this.params);
+    const context = createScoreContextV3(view, ctx.seat, this.params, this.options);
     const thresholds = this.params.base.thresholds;
     const scored = candidates.map((action, candidateIndex) => {
       let score = scoreActionV3(action, view, ctx.seat, this.params, context);

@@ -35,7 +35,8 @@
     "bga:eval": "tsx --tsconfig tsconfig.runtime.json scripts/evaluate-v3.ts",
     "draft:export": "python3 scripts/draft_export.py",
     "draft:benchmark": "python3 scripts/draft_benchmark.py",
-    "draft:decide": "tsx --tsconfig tsconfig.runtime.json scripts/draft-decide.ts"
+    "draft:decide": "tsx --tsconfig tsconfig.runtime.json scripts/draft-decide.ts",
+    "draft:embed": "python3 scripts/draft-embed.py"
   },
   "dependencies": {
     "@bgx/game-kit": "link:../boardgamex/packages/game-kit",

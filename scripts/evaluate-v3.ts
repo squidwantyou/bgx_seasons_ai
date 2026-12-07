@@ -39,6 +39,7 @@ const games = intArg('--games', 500);
 const seed = arg('--seed', 'bga-eval');
 const maxSteps = intArg('--max-steps', 2000);
 const out = arg('--out', `data/bga/eval-${opponentName}.json`);
+const opponentLegacyDraft = process.argv.includes('--opponent-legacy-draft');
 
 const params = await loadParams(genomePath);
 const candidate = new HeuristicPolicyV3(params);
@@ -48,8 +49,8 @@ const opponent: SeasonsPolicy =
     : opponentName === 'greedy'
       ? new GreedyPolicy()
       : opponentName === 'champion'
-        ? new HeuristicPolicyV3(await loadParams('data/evolve-v3/champion.json'))
-        : new HeuristicPolicyV3(await loadParams(opponentName));
+        ? new HeuristicPolicyV3(await loadParams('data/evolve-v3/champion.json'), { draftPrior: !opponentLegacyDraft })
+        : new HeuristicPolicyV3(await loadParams(opponentName), { draftPrior: !opponentLegacyDraft });
 
 let wins = 0;
 let losses = 0;

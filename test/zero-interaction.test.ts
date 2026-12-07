@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { SeasonsAction, SeasonsCardView, SeasonsGameView } from '@bgx/seasons/protocol/seasons';
 import { runA2Game } from '../src/engine/a2.js';
 import { cardDefOf, scoreAction } from '../src/policy/features.js';
+import { DEFAULT_DRAFT_MODEL } from '../src/draft/default-model.js';
+import { draftCardScore } from '../src/draft/model.js';
 import { cardKeyOf, createScoreContextV3, scoreActionV3, seasonOfMonth } from '../src/policy/features-v3.js';
 import { HeuristicPolicy } from '../src/policy/heuristic.js';
 import { HeuristicPolicyV3 } from '../src/policy/heuristic-v3.js';
@@ -30,7 +32,7 @@ describe('Genome v3 零交互等价', () => {
         params: defaultParams(),
         maxSteps: 1000,
         onDecision: (trace) => {
-          const context = createScoreContextV3(trace.view, trace.actor, params);
+          const context = createScoreContextV3(trace.view, trace.actor, params, { draftPrior: false });
           for (const candidate of trace.candidates) {
             const v1 = scoreAction(candidate, trace.view, trace.actor, defaultParams().weights);
             const v3 = scoreActionV3(candidate, trace.view, trace.actor, params, context);
@@ -56,7 +58,7 @@ describe('Genome v3 零交互等价', () => {
       });
       const v3 = runA2Game({
         seed,
-        policy: new HeuristicPolicyV3(v3Params),
+        policy: new HeuristicPolicyV3(v3Params, { draftPrior: false }),
         maxSteps: 1000,
         keepTrace: true,
       });
@@ -66,6 +68,29 @@ describe('Genome v3 零交互等价', () => {
     }
   });
 });
+
+  it('默认开启因果 draft prior，替换 genome 的 draft 残差', () => {
+    const params = defaultGenomeV3Params();
+    let checked = 0;
+    runA2Game({
+      seed: 'v3-draft-prior:0',
+      policy: new HeuristicPolicy(),
+      params: defaultParams(),
+      maxSteps: 1000,
+      onDecision: (trace) => {
+        const withPrior = createScoreContextV3(trace.view, trace.actor, params);
+        const legacy = createScoreContextV3(trace.view, trace.actor, params, { draftPrior: false });
+        for (const action of trace.candidates) {
+          if (action.type !== 'draft-pick') continue;
+          const actual = scoreActionV3(action, trace.view, trace.actor, params, withPrior);
+          const old = scoreActionV3(action, trace.view, trace.actor, params, legacy);
+          expect(Number.isFinite(actual)).toBe(true);
+          if (Math.abs(actual - old) > EPSILON) checked += 1;
+        }
+      },
+    });
+    expect(checked).toBeGreaterThan(0);
+  });
 
 describe('Genome v3 交互项接线', () => {
   it('非零 timeBias/cardTime/macro 会按公式改变 summon 分数', () => {
