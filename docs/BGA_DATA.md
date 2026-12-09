@@ -19,11 +19,15 @@
 | 平均月数 | 11.89 |
 | 平均终局分 | 167.46 |
 | 先手胜率 | 48.93% |
-| 紧凑输出 | `data/bga/games.ndjson` 33MB + `draft.ndjson` 9.3MB |
+| 紧凑输出 | `data/bga/games.ndjson` 33MB + `draft.ndjson` 9.3MB（旧，第 9 pick 有误） |
+| 可训练轮抽 | `data/bga/draft_samples.ndjson` 88,704 行 / `draft_samples_strict.ndjson` 68,242 行 |
 
 不整包解压。`scripts/bga_import.py` 用 `tarfile` 流式读 bz2，解析完直接写 NDJSON；完整导入约 250 秒，峰值内存约 40MB。
 
 > 完整解析方法（全事件表、状态重建、单局 timeline）见 [`BGA_LOG_PARSING.md`](BGA_LOG_PARSING.md)。
+>
+> 可训练的轮抽样本见 [`BGA_DRAFT_SAMPLES.md`](BGA_DRAFT_SAMPLES.md)：4,928 局完整 2 人轮抽、
+> 88,704 条 pick（strict 68,242 条），从原始事件流重建，不复用旧 `draft.ndjson`。
 
 ## 2. JSON 结构
 
@@ -144,6 +148,9 @@ python3 scripts/bga_import.py --out-dir data/bga
 
 # 卡牌元数据 + v3 默认 draft 分
 npx tsx --tsconfig tsconfig.runtime.json scripts/bga-card-values.ts data/bga/cards.json
+
+# 可训练轮抽样本（从原始事件流重建，约 4 分钟）
+python3 scripts/bga_draft_samples.py
 
 # 人类 draft 偏好 / 胜负模型
 python3 scripts/bga_draft_model.py
