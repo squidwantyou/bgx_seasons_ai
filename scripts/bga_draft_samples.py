@@ -115,7 +115,7 @@ def parse_draft(raw, gid, stats):
         chosen = prev["card"]["id"]
         return [c for c in prev["pack"] if c["id"] != chosen]
 
-    def accept(player, card, round_no):
+    def accept(player, card, round_no, event_seq=None):
         if round_no > 9:
             stats["too_many_picks"] += 1
             return False
@@ -153,20 +153,24 @@ def parse_draft(raw, gid, stats):
             "pack": pack,
             "uids": uids,
             "dupTypes": len(set(uids)) != len(uids),
+            "seq": event_seq,
         })
         player.pending_pack = None
         return True
 
     def resolve_deferred(player):
         while player.deferred and len(player.picks) < 9:
-            accept(player, player.deferred.pop(0), len(player.picks) + 1)
+            pending = player.deferred.pop(0)
+            accept(player, pending["card"], len(player.picks) + 1, pending["seq"])
 
+    seq = 0
     for packet in logs:
         if not isinstance(packet, dict):
             continue
         channel = str(packet.get("channel", ""))
         pid = channel.rsplit("/p", 1)[-1] if channel.startswith("/player/p") else None
         for event in packet_events(packet):
+            seq += 1
             t = event.get("type")
             args = event.get("args")
             if not isinstance(args, dict):
@@ -195,9 +199,9 @@ def parse_draft(raw, gid, stats):
                         continue
                     loc = args.get("card", {}).get("location")
                     if loc == "nextchoice":
-                        player.deferred.append(card)
+                        player.deferred.append({"card": card, "seq": seq})
                     elif loc == "choice" and args.get("fromChoice"):
-                        accept(player, card, len(player.picks) + 1)
+                        accept(player, card, len(player.picks) + 1, seq)
                 # Resolve a buffered ninth pick once the opponent has pick 8.
                 for p in by_id.values():
                     if p.deferred and len(p.picks) < 9 and len(other(p).picks) >= 8:
@@ -287,6 +291,7 @@ def parse_draft(raw, gid, stats):
                 "oppScore": opp_score,
                 "year": year,
                 "months": months,
+                "seq": pick.get("seq"),
             })
             owned.append(uid)
             if len(packet_uids) != 10 - pick["round"]:

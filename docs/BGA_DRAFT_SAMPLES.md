@@ -54,6 +54,7 @@
 | `game` / `player` / `seat` | BGA game id、玩家 id、座位 0/1 |
 | `first` | 是否先手 |
 | `pos` | 第几 pick（1..9） |
+| `seq` | 该 pick 在 BGA 原始日志里的事件序号（第 9 pick 保留 `nextchoice` 事件的序号） |
 | `pack` | 本轮可见包，BGX uid（1..94），保持 BGA 展示顺序 |
 | `chosen` | 所选牌的 BGX uid |
 | `chosenBga` | 原始 BGA type 字符串，便于回溯 |

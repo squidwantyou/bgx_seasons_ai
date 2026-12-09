@@ -28,6 +28,10 @@
 >
 > 可训练的轮抽样本见 [`BGA_DRAFT_SAMPLES.md`](BGA_DRAFT_SAMPLES.md)：4,928 局完整 2 人轮抽、
 > 88,704 条 pick（strict 68,242 条），从原始事件流重建，不复用旧 `draft.ndjson`。
+>
+> BGA 事件 → BGX 形状动作的翻译见 [`BGA_ACTION_ADAPTER.md`](BGA_ACTION_ADAPTER.md)：
+> `draft-pick` 为 exact（含 pack 上下文），`summon`/`activate`/`draft-dice` 等为 partial，
+> 无法映射的效果选择直接丢弃。
 
 ## 2. JSON 结构
 
