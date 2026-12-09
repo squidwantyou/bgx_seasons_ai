@@ -325,7 +325,7 @@ function transmuteBatchCandidates(view: SeasonsGameView, seat: number): SeasonsA
   const out: SeasonsAction[] = [];
   if (available.length >= 2) {
     const allIn = available
-      .map((element) => ({ element, count: Math.min(8, reserve[element] ?? 0) }))
+      .map((element) => ({ element, count: reserve[element] ?? 0 }))
       .filter((item) => item.count > 0);
     out.push({ type: 'transmute-batch', elements: allIn });
     for (const item of allIn) {
@@ -350,7 +350,7 @@ function transmuteBatchCandidates(view: SeasonsGameView, seat: number): SeasonsA
   for (let mask = 1; mask < (1 << available.length); mask += 1) {
     const subset = available.filter((_, index) => (mask & (1 << index)) !== 0);
     if (subset.length < 2) continue;
-    const all = subset.map((element) => ({ element, count: Math.min(8, reserve[element] ?? 0) })).filter((item) => item.count > 0);
+    const all = subset.map((element) => ({ element, count: reserve[element] ?? 0 })).filter((item) => item.count > 0);
     out.push({ type: 'transmute-batch', elements: all });
     for (const item of all) {
       if (item.count > 1) {
@@ -362,7 +362,7 @@ function transmuteBatchCandidates(view: SeasonsGameView, seat: number): SeasonsA
     }
   }
   for (const element of available) {
-    const max = Math.min(8, reserve[element] ?? 0);
+    const max = reserve[element] ?? 0;
     for (let count = 1; count <= max; count += 1) {
       out.push({ type: 'transmute-batch', elements: [{ element, count }] });
     }
@@ -372,8 +372,8 @@ function transmuteBatchCandidates(view: SeasonsGameView, seat: number): SeasonsA
       const [a, b] = pair as [number, number];
       const ea = available[a] as Element;
       const eb = available[b] as Element;
-      const ca = Math.min(8, reserve[ea] ?? 0);
-      const cb = Math.min(8, reserve[eb] ?? 0);
+      const ca = reserve[ea] ?? 0;
+      const cb = reserve[eb] ?? 0;
       for (const [x, y] of [[ca, 1], [1, cb], [ca, cb], [1, 1]] as [number, number][]) {
         out.push({ type: 'transmute-batch', elements: [{ element: ea, count: x }, { element: eb, count: y }] });
       }
@@ -402,19 +402,15 @@ function badgeCandidates(view: SeasonsGameView, seat: number): SeasonsAction[] {
       }
     }
   }
-  const toPairs: [Element, Element][] = [
-    ['water', 'air'],
-    ['fire', 'earth'],
-    ['water', 'fire'],
-    ['air', 'earth'],
-    ['water', 'earth'],
-    ['air', 'fire'],
-  ];
+  const toPairs: [Element, Element][] = [];
+  for (let i = 0; i < ELEMENTS.length; i += 1) {
+    for (let j = i; j < ELEMENTS.length; j += 1) toPairs.push([ELEMENTS[i] as Element, ELEMENTS[j] as Element]);
+  }
   out.push({ type: 'use-badge', badgeType: 3 });
   if (player.canTransmute || player.transmuteBonus === 0) {
     out.push({ type: 'use-badge', badgeType: 2 });
   }
-  for (const from of fromPairs.slice(0, 6)) {
+  for (const from of fromPairs) {
     for (const to of toPairs) {
       out.push({ type: 'use-badge', badgeType: 1, fromElements: from, toElements: to });
     }
@@ -530,14 +526,25 @@ function choiceCandidates(
         }
         if (left === 0) greedy.push(alloc);
       }
+      const pairSplits: Record<Element, number>[] = [];
+      for (let i = 0; i < ELEMENTS.length; i += 1) {
+        for (let j = i + 1; j < ELEMENTS.length; j += 1) {
+          const a = ELEMENTS[i] as Element;
+          const b = ELEMENTS[j] as Element;
+          for (let x = 1; x < amount; x += 1) {
+            if (x > (caps[a] ?? 0) || amount - x > (caps[b] ?? 0)) continue;
+            pairSplits.push({ ...emptyElements(), [a]: x, [b]: amount - x });
+          }
+        }
+      }
       const seen = new Set<string>();
-      const combos = [...pure, uniform, ...balanced, ...greedy, ...elementCombos(amount, caps, 256)].filter((alloc) => {
+      const combos = [...pure, uniform, ...balanced, ...pairSplits, ...greedy, ...elementCombos(amount, caps, 256)].filter((alloc) => {
         const key = ELEMENTS.map((element) => alloc[element]).join(',');
         if (seen.has(key)) return false;
         seen.add(key);
         return true;
       });
-      return combos.slice(0, 64).map(resolve);
+      return combos.slice(0, 200).map(resolve);
     }
 
     case 'element_pick': {
@@ -568,6 +575,15 @@ function choiceCandidates(
     case 'card_list': {
       const pool = cards.length > 0 ? cards : (view.players[seat]?.hand ?? []);
       if (pool.length === 0) return [];
+      if (pending.key === 'time_discard') {
+        const out: SeasonsAction[] = [];
+        for (let size = 0; size <= pool.length; size += 1) {
+          for (const indices of combinations(pool.length, size)) {
+            out.push(resolve(indices.map((index) => pool[index]?.u)));
+          }
+        }
+        return out.slice(0, 200);
+      }
       const orderOnly = options['orderOnly'] === true;
       if (orderOnly) {
         if (pool.length <= 4) {
@@ -593,7 +609,7 @@ function choiceCandidates(
       const mandatory = options['mandatoryKeep'] === true;
       const combos = combinations(pool.length, Math.min(keep, pool.length));
       const out = combos.slice(0, 64).map((indices) => resolve(indices.map((index) => pool[index]?.u)));
-      if (!mandatory && options['allowEmpty'] === true) out.unshift(resolve([]));
+      if (!mandatory) out.unshift(resolve([]));
       return out;
     }
 
@@ -724,14 +740,25 @@ function choiceCandidates(
         }
         if (left === 0) greedy.push(alloc);
       }
+      const pairSplits: Record<Element, number>[] = [];
+      for (let i = 0; i < ELEMENTS.length; i += 1) {
+        for (let j = i + 1; j < ELEMENTS.length; j += 1) {
+          const a = ELEMENTS[i] as Element;
+          const b = ELEMENTS[j] as Element;
+          for (let x = 1; x < amount; x += 1) {
+            if (x > (caps[a] ?? 0) || amount - x > (caps[b] ?? 0)) continue;
+            pairSplits.push({ ...emptyElements(), [a]: x, [b]: amount - x });
+          }
+        }
+      }
       const seen = new Set<string>();
-      const combos = [...pure, uniform, ...balanced, ...greedy, ...elementCombos(amount, caps, 256)].filter((alloc) => {
+      const combos = [...pure, uniform, ...balanced, ...pairSplits, ...greedy, ...elementCombos(amount, caps, 256)].filter((alloc) => {
         const key = ELEMENTS.map((element) => alloc[element]).join(',');
         if (seen.has(key)) return false;
         seen.add(key);
         return true;
       });
-      return combos.slice(0, 64).map(resolve);
+      return combos.slice(0, 200).map(resolve);
     }
 
     case 'energy_swap': {
@@ -769,7 +796,7 @@ const KIND_CAP: Record<string, number> = {
   activate: 80,
   transmute: 4,
   'transmute-batch': 64,
-  'use-badge': 12,
+  'use-badge': 120,
   'resolve-choice': 200,
 };
 
