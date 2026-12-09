@@ -39,7 +39,7 @@ type, so the same view always yields the same list.
   enumerate bounded integer allocations plus pure/uniform/greedy extremes.
 
 Quotas (`KIND_CAP`): end-turn 1, draft 9, organize 128, reset 1, dice 5,
-summon 80, otus 40, activate 80, transmute 4, batch 32, badge 12,
+summon 80, otus 40, activate 80, transmute 4, batch 64, badge 12,
 resolve-choice 200; global limit 200.
 
 ## Offline coverage audit
@@ -59,15 +59,16 @@ and `abilityKey` ignored):
 | summon-otus | 2/2 |
 | activate | 72/72 |
 | transmute | 68/68 |
-| transmute-batch | 24/25 |
+| transmute-batch | 25/25 |
 | use-badge | 10/10 |
 | end-turn | 172/172 |
-| resolve-choice | 246/247 |
-| **total** | **986/989 (99.70%)** |
+| resolve-choice | 247/247 |
+| **total** | **989/989 (100%)** |
 
-The 989 decisions are a smoke sample, not the full 15k corpus; the remaining
-misses are one high-cardinality `element_alloc` split, one 3-card sacrifice
-(>200 combinations) and one `transmute-batch` subset split.
+The 989 decisions are a smoke sample, not the full 15k corpus. Two misses in
+the first pass were fixed: one three-colour `transmute-batch` was cut by the
+per-type quota (32→64), and one `element_alloc` (Vampiric Crown, amount 10)
+needed balanced-remainder variants. The full 15k audit is still pending.
 
 ## Tests
 

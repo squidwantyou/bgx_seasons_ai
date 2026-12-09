@@ -504,6 +504,20 @@ function choiceCandidates(
         uniform[element] += take;
         rest -= take;
       }
+      const balanced: Record<Element, number>[] = [];
+      {
+        const base = emptyElements();
+        let left = amount;
+        for (const element of ELEMENTS) {
+          const take = Math.min(left, Math.floor(amount / ELEMENTS.length), caps[element] ?? 0);
+          base[element] = take;
+          left -= take;
+        }
+        for (const element of ELEMENTS) {
+          const room = Math.max(0, Math.min(caps[element] ?? 0, amount) - base[element]);
+          if (left > 0 && room >= left) balanced.push({ ...base, [element]: base[element] + left });
+        }
+      }
       const greedy: Record<Element, number>[] = [];
       for (let shift = 0; shift < ELEMENTS.length; shift += 1) {
         const alloc = emptyElements();
@@ -517,7 +531,7 @@ function choiceCandidates(
         if (left === 0) greedy.push(alloc);
       }
       const seen = new Set<string>();
-      const combos = [...pure, uniform, ...greedy, ...elementCombos(amount, caps, 256)].filter((alloc) => {
+      const combos = [...pure, uniform, ...balanced, ...greedy, ...elementCombos(amount, caps, 256)].filter((alloc) => {
         const key = ELEMENTS.map((element) => alloc[element]).join(',');
         if (seen.has(key)) return false;
         seen.add(key);
@@ -680,6 +694,24 @@ function choiceCandidates(
         uniform[element] += take;
         rest -= take;
       }
+      const balanced: Record<Element, number>[] = [];
+      {
+        const base = emptyElements();
+        let left = amount;
+        for (const element of ELEMENTS) {
+          const take = Math.min(left, Math.floor(amount / ELEMENTS.length), caps[element] ?? 0);
+          base[element] = take;
+          left -= take;
+        }
+        for (const element of ELEMENTS) {
+          if (left <= 0) break;
+          const room = Math.max(0, Math.min(caps[element] ?? 0, amount) - base[element]);
+          const take = Math.min(left, room);
+          const variant = { ...base, [element]: base[element] + take };
+          if (take > 0) balanced.push(variant);
+          left -= take;
+        }
+      }
       const greedy: Record<Element, number>[] = [];
       for (let shift = 0; shift < ELEMENTS.length; shift += 1) {
         const alloc = emptyElements();
@@ -693,7 +725,7 @@ function choiceCandidates(
         if (left === 0) greedy.push(alloc);
       }
       const seen = new Set<string>();
-      const combos = [...pure, uniform, ...greedy, ...elementCombos(amount, caps, 256)].filter((alloc) => {
+      const combos = [...pure, uniform, ...balanced, ...greedy, ...elementCombos(amount, caps, 256)].filter((alloc) => {
         const key = ELEMENTS.map((element) => alloc[element]).join(',');
         if (seen.has(key)) return false;
         seen.add(key);
@@ -736,7 +768,7 @@ const KIND_CAP: Record<string, number> = {
   'summon-otus': 40,
   activate: 80,
   transmute: 4,
-  'transmute-batch': 32,
+  'transmute-batch': 64,
   'use-badge': 12,
   'resolve-choice': 200,
 };
