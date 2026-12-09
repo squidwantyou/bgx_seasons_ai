@@ -1,0 +1,100 @@
+import { describe, expect, it } from 'vitest';
+import type { SeasonsGameView } from '@bgx/seasons/protocol/seasons';
+import { seasons, type SeasonsState } from '@bgx/seasons/server/engine';
+import { createRng } from '../src/rng.js';
+import { actorOf } from '../src/engine/actor.js';
+import { generateCandidates } from '../src/policy/candidates.js';
+import { generateCandidatesV2 } from '../src/policy/candidates-v2.js';
+
+function reachPlay(seed: string): SeasonsState {
+  let state = seasons.setup(2, { pool: 'standard' }, createRng(seed));
+  let seq = 0;
+  while (state.phase !== 'play' && !seasons.finished(state)) {
+    const actor = actorOf(state);
+    if (actor === null) throw new Error('actorOf returned null');
+    const view = seasons.view(state, actor, true);
+    const action = generateCandidates(view, actor)[0];
+    if (!action) throw new Error(`no candidates at ${state.phase}`);
+    const reduced = seasons.reduce(state, actor, action, {
+      now: 0,
+      rng: createRng(`${seed}:${seq + 1}`),
+    });
+    if (!reduced.ok) throw new Error(`illegal ${reduced.code}: ${reduced.message}`);
+    state = reduced.state;
+    seq += 1;
+  }
+  return state;
+}
+
+describe('候选生成器 v2', () => {
+  it('draft：每张牌一个 draft-pick，key 唯一', () => {
+    const state = seasons.setup(2, { pool: 'standard' }, createRng('v2-draft'));
+    const view = seasons.view(state, 0, true);
+    const candidates = generateCandidatesV2(view, 0);
+    expect(candidates).toHaveLength(9);
+    expect(new Set(candidates.map((item) => item.key)).size).toBe(candidates.length);
+    expect(candidates.every((item) => item.action.type === 'draft-pick')).toBe(true);
+  });
+
+  it('organize：带 organize-reset，organize 组合不超过配额', () => {
+    let state = seasons.setup(2, { pool: 'standard' }, createRng('v2-organize'));
+    let seq = 0;
+    while (state.phase === 'draft') {
+      const actor = actorOf(state);
+      if (actor === null) throw new Error('actorOf returned null');
+      const view = seasons.view(state, actor, true);
+      const action = generateCandidates(view, actor)[0];
+      if (!action) throw new Error('no candidates');
+      state = seasons.reduce(state, actor, action, { now: 0, rng: createRng(`v2-organize:${seq + 1}`) }).state;
+      seq += 1;
+    }
+    const actor = actorOf(state);
+    if (actor === null) throw new Error('actorOf returned null');
+    const candidates = generateCandidatesV2(seasons.view(state, actor, true), actor);
+    expect(candidates.some((item) => item.action.type === 'organize-reset')).toBe(true);
+    expect(candidates.filter((item) => item.action.type === 'organize').length).toBeLessThanOrEqual(84);
+  });
+
+  it('选骰窗口：draft-dice + 徽章 1/2/3', () => {
+    const state = reachPlay('v2-dice');
+    const actor = actorOf(state);
+    if (actor === null) throw new Error('actorOf returned null');
+    const view = seasons.view(state, actor, true) as SeasonsGameView;
+    view.players[actor]!.badgesUsed = 0;
+    view.players[actor]!.badgeDrawDieId = null;
+    const candidates = generateCandidatesV2(view, actor);
+    expect(candidates.some((item) => item.action.type === 'draft-dice')).toBe(true);
+    expect(candidates.some((item) => item.action.type === 'use-badge' &&
+      (item.action as { badgeType: number }).badgeType === 3)).toBe(true);
+  });
+
+  it('行动窗口：transmute / transmute-batch / end-turn', () => {
+    const state = reachPlay('v2-play');
+    const actor = actorOf(state);
+    if (actor === null) throw new Error('actorOf returned null');
+    const view = seasons.view(state, actor, true) as SeasonsGameView;
+    const player = view.players[actor]!;
+    player.canTransmute = true;
+    player.energies.water = Math.max(2, player.energies.water);
+    player.energies.air = Math.max(1, player.energies.air);
+    view.turnOwner = actor;
+    const candidates = generateCandidatesV2(view, actor);
+    expect(candidates.some((item) => item.action.type === 'transmute')).toBe(true);
+    expect(candidates.some((item) => item.action.type === 'transmute-batch')).toBe(true);
+    expect(candidates.some((item) => item.action.type === 'end-turn')).toBe(true);
+    expect(candidates.length).toBeLessThanOrEqual(200);
+  });
+
+  it('猫头鹰：otusOffer 可生成 summon-otus', () => {
+    const state = reachPlay('v2-otus');
+    const actor = actorOf(state);
+    if (actor === null) throw new Error('actorOf returned null');
+    const view = seasons.view(state, actor, true) as SeasonsGameView;
+    const player = view.players[actor]!;
+    view.turnOwner = actor;
+    player.otusOffer = [{ u: 9999, i: 1 }];
+    player.gauge = Math.max(player.gauge, (player.played?.length ?? 0) + 1);
+    const candidates = generateCandidatesV2(view, actor);
+    expect(candidates.some((item) => item.action.type === 'summon-otus')).toBe(true);
+  });
+});

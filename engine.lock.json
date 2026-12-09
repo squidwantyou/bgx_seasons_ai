@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "game": "seasons",
   "packageVersion": "0.1.0",
-  "commit": "568c3455b4762aed6089d438f5772704dbf6c137",
-  "engineSha256": "2d78af8e7ca989ef5c115a2fbd55614c45d635a2ed4643eb57b3fb9af350b500",
-  "protocolSha256": "62acec2902172c83ced5b82587628c1f62ad5bfd942429200ce351a4fa1a4784",
-  "distTreeSha256": "bcb27c49c56a9933b91196d1b08298209621223712ae9596a28969374eeb4c0f",
-  "lockedAt": "2026-12-07T08:52:16.182Z"
+  "commit": "5d3b73dc0cf71f9afbf83284f4e38380dbe72585",
+  "engineSha256": "68b06443efddae586d830671f1aa327e6ed589eb528f9adbc9fdff02435557ea",
+  "protocolSha256": "5e7bdf38190e7485003cc553068434d3a476a3081d70296d2b5f04e9c367d702",
+  "distTreeSha256": "1ae98eda00d1dfff4f3d0736ec8c6b2ce9213f96bd748c6cc2c05989ea091795",
+  "lockedAt": "2026-12-09T08:26:20.304Z"
 }
