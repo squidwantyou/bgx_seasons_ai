@@ -16,6 +16,7 @@ import {
   type Element,
   type SeasonsAction,
   type SeasonsCardView,
+  type SeasonsElementSource,
   type SeasonsGameView,
   type SeasonsPendingChoiceView,
 } from '@bgx/seasons/protocol/seasons';
@@ -317,32 +318,79 @@ function transmuteCandidates(view: SeasonsGameView, seat: number): SeasonsAction
   return out;
 }
 
+function sourcePool(
+  view: SeasonsGameView,
+  seat: number,
+  element: Element,
+): SeasonsElementSource[] {
+  const player = view.players[seat];
+  if (!player) return [];
+  const out: SeasonsElementSource[] = [];
+  const reserve = player.energies[element] ?? 0;
+  for (let slot = 0; slot < reserve; slot += 1) out.push({ element, source: 'reserve', slot });
+  for (const card of player.played) {
+    if (card.lockedBy !== undefined) continue;
+    const abilities = CARD_BY_ID.get(card.printedId ?? card.i)?.effect?.abilities ?? [];
+    if (!abilities.some((ability) => ability.kind === 'reserve_slot')) continue;
+    if (abilities.some((ability) => ability.kind === 'sealed_energy')) continue;
+    const have = card.stored?.[element] ?? 0;
+    for (let slot = 0; slot < have; slot += 1) {
+      out.push({ element, source: 'card', cardUid: card.u, slot });
+    }
+  }
+  return out;
+}
+
+function reserveSources(
+  view: SeasonsGameView,
+  seat: number,
+  elements: readonly { element: Element; count: number }[],
+): SeasonsElementSource[] | null {
+  const out: SeasonsElementSource[] = [];
+  for (const { element, count } of elements) {
+    const pool = sourcePool(view, seat, element);
+    if (pool.length < count) return null;
+    out.push(...pool.slice(0, count));
+  }
+  return out;
+}
+
 function transmuteBatchCandidates(view: SeasonsGameView, seat: number): SeasonsAction[] {
   const player = view.players[seat];
   if (!player?.canTransmute) return [];
   const reserve = effectiveReserve(view, seat);
   const available = ELEMENTS.filter((element) => (reserve[element] ?? 0) > 0);
   const out: SeasonsAction[] = [];
+  // 反馈：人类动作总会带 paidSources（来源槽位），生成器此前只发 elements，
+  // 导致审计里 transmute-batch 全部只能 loose 命中。这里按可见储备逐槽展开；
+  // 若某个元素凑不满可见来源（不应发生），退回不带 paidSources 的写法。
+  const pushBatch = (elements: { element: Element; count: number }[]) => {
+    const paidSources = reserveSources(view, seat, elements);
+    out.push(paidSources
+      ? { type: 'transmute-batch', elements, paidSources }
+      : { type: 'transmute-batch', elements });
+    // 单枚能量：人类点哪一格就是哪一格，逐槽补一个等价候选，避免审计只认 slot 0。
+    if (elements.length === 1 && elements[0]?.count === 1) {
+      const element = elements[0].element;
+      for (const source of sourcePool(view, seat, element).slice(1, 5)) {
+        out.push({ type: 'transmute-batch', elements, paidSources: [source] });
+      }
+    }
+  };
   if (available.length >= 2) {
     const allIn = available
       .map((element) => ({ element, count: reserve[element] ?? 0 }))
       .filter((item) => item.count > 0);
-    out.push({ type: 'transmute-batch', elements: allIn });
+    pushBatch(allIn);
     for (const item of allIn) {
       for (let down = 1; down <= 2 && item.count - down >= 1; down += 1) {
-        out.push({
-          type: 'transmute-batch',
-          elements: allIn.map((other) => other === item ? { ...other, count: other.count - down } : other),
-        });
+        pushBatch(allIn.map((other) => other === item ? { ...other, count: other.count - down } : other));
       }
     }
     for (let i = 0; i < allIn.length; i += 1) {
       for (let j = i + 1; j < allIn.length; j += 1) {
         if ((allIn[i]?.count ?? 0) > 1 && (allIn[j]?.count ?? 0) > 1) {
-          out.push({
-            type: 'transmute-batch',
-            elements: allIn.map((other, index) => index === i || index === j ? { ...other, count: other.count - 1 } : other),
-          });
+          pushBatch(allIn.map((other, index) => index === i || index === j ? { ...other, count: other.count - 1 } : other));
         }
       }
     }
@@ -351,20 +399,17 @@ function transmuteBatchCandidates(view: SeasonsGameView, seat: number): SeasonsA
     const subset = available.filter((_, index) => (mask & (1 << index)) !== 0);
     if (subset.length < 2) continue;
     const all = subset.map((element) => ({ element, count: reserve[element] ?? 0 })).filter((item) => item.count > 0);
-    out.push({ type: 'transmute-batch', elements: all });
+    pushBatch(all);
     for (const item of all) {
       if (item.count > 1) {
-        out.push({
-          type: 'transmute-batch',
-          elements: all.map((other) => other === item ? { ...other, count: other.count - 1 } : other),
-        });
+        pushBatch(all.map((other) => other === item ? { ...other, count: other.count - 1 } : other));
       }
     }
   }
   for (const element of available) {
     const max = reserve[element] ?? 0;
     for (let count = 1; count <= max; count += 1) {
-      out.push({ type: 'transmute-batch', elements: [{ element, count }] });
+      pushBatch([{ element, count }]);
     }
   }
   if (available.length >= 2) {
@@ -375,7 +420,7 @@ function transmuteBatchCandidates(view: SeasonsGameView, seat: number): SeasonsA
       const ca = reserve[ea] ?? 0;
       const cb = reserve[eb] ?? 0;
       for (const [x, y] of [[ca, 1], [1, cb], [ca, cb], [1, 1]] as [number, number][]) {
-        out.push({ type: 'transmute-batch', elements: [{ element: ea, count: x }, { element: eb, count: y }] });
+        pushBatch([{ element: ea, count: x }, { element: eb, count: y }]);
       }
     }
   }

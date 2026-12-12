@@ -85,6 +85,36 @@ describe('候选生成器 v2', () => {
     expect(candidates.length).toBeLessThanOrEqual(200);
   });
 
+  it('transmute-batch：按储备槽位补 paidSources', () => {
+    const state = reachPlay('v2-batch-sources');
+    const actor = actorOf(state);
+    if (actor === null) throw new Error('actorOf returned null');
+    const view = seasons.view(state, actor, true) as SeasonsGameView;
+    const player = view.players[actor]!;
+    player.canTransmute = true;
+    player.energies = { water: 3, air: 0, fire: 0, earth: 0, crystal: 0 };
+    for (const card of player.played) card.stored = undefined;
+    view.turnOwner = actor;
+    const batches = generateCandidatesV2(view, actor)
+      .map((item) => item.action)
+      .filter((action): action is Extract<typeof action, { type: 'transmute-batch' }> =>
+        action.type === 'transmute-batch');
+    const slotsOf = (target: typeof batches[number]) =>
+      (target.paidSources ?? []).map((source) => source.slot);
+    const single = batches.find((action) =>
+      action.elements.length === 1 && action.elements[0]!.element === 'water' && action.elements[0]!.count === 1);
+    const slots = batches
+      .filter((action) => action.elements.length === 1 && action.elements[0]!.element === 'water' && action.elements[0]!.count === 1)
+      .map((action) => slotsOf(action).join(','));
+    expect(single).toBeTruthy();
+    expect(slots).toEqual(expect.arrayContaining(['0', '1', '2']));
+    const triple = batches.find((action) =>
+      action.elements.length === 1 && action.elements[0]!.element === 'water' && action.elements[0]!.count === 3);
+    expect(triple).toBeTruthy();
+    expect([...(triple!.paidSources ?? [])].map((source) => source.slot).sort()).toEqual([0, 1, 2]);
+    expect(batches.every((action) => action.paidSources !== undefined)).toBe(true);
+  });
+
   it('猫头鹰：otusOffer 可生成 summon-otus', () => {
     const state = reachPlay('v2-otus');
     const actor = actorOf(state);
