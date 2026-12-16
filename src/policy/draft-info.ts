@@ -155,3 +155,29 @@ export function fairDraftInfo(
   for (const view of views) tracker.observe(view);
   return tracker.snapshot();
 }
+
+/**
+ * One tracker per seat for a live client that only ever receives that seat's
+ * own views. Keeps the observer's visible knowledge isolated from other seats
+ * in the same process (A1 rooms host two bots side by side).
+ */
+export class DraftKnowledgeBook {
+  private readonly trackers = new Map<number, DraftKnowledgeTracker>();
+
+  observe(seat: number, view: SeasonsGameView): FairDraftInfo {
+    let tracker = this.trackers.get(seat);
+    if (!tracker) {
+      tracker = new DraftKnowledgeTracker(seat);
+      this.trackers.set(seat, tracker);
+    }
+    return tracker.observe(view);
+  }
+
+  info(seat: number): FairDraftInfo | undefined {
+    return this.trackers.get(seat)?.snapshot();
+  }
+
+  reset(): void {
+    this.trackers.clear();
+  }
+}

@@ -1,5 +1,6 @@
 import type { SeasonsAction, SeasonsGameView } from '@bgx/seasons/protocol/seasons';
 import type { Rng } from '../rng.js';
+import type { FairDraftInfo } from './draft-info.js';
 import type { SeasonsParams } from './params.js';
 
 export interface DecisionContext {
@@ -7,6 +8,8 @@ export interface DecisionContext {
   readonly rng: Rng;
   readonly params: SeasonsParams;
   readonly policyId: string;
+  /** Visible draft knowledge for `seat` (optional so old callers stay valid). */
+  readonly draftInfo?: FairDraftInfo;
 }
 
 export interface PolicyDecision {

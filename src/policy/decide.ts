@@ -8,6 +8,7 @@ import type { SeasonsAction, SeasonsGameView } from '@bgx/seasons/protocol/seaso
 import { AppError } from '../errors.js';
 import { createRng } from '../rng.js';
 import { generateCandidates, stableStringify } from './candidates.js';
+import type { FairDraftInfo } from './draft-info.js';
 import type { SeasonsParams } from './params.js';
 import type { PolicyDecision, SeasonsPolicy } from './types.js';
 
@@ -17,6 +18,8 @@ export interface DecideActionOptions {
   readonly rngSeed: string;
   /** 已知非法、需要从候选中剔除的动作（A1 错误重试） */
   readonly excluded?: ReadonlySet<string>;
+  /** 该座位从自己收到的 view 序列推导出的可见轮抽知识。 */
+  readonly draftInfo?: FairDraftInfo;
 }
 
 export interface DecidedAction {
@@ -52,6 +55,7 @@ export function decideAction(game: SeasonsGameView, seat: number, options: Decid
     rng: createRng(options.rngSeed),
     params: options.params,
     policyId: options.policy.id,
+    ...(options.draftInfo === undefined ? {} : { draftInfo: options.draftInfo }),
   });
   const expected = candidates[decision.candidateIndex];
   if (!expected || stableStringify(expected) !== stableStringify(decision.action)) {

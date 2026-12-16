@@ -8,6 +8,7 @@ import type { SeasonsAction, SeasonsGameView } from '@bgx/seasons/protocol/seaso
 import type { MatchView } from '@bgx/protocol';
 import { stableStringify } from '../policy/candidates.js';
 import { decideAction, type DecidedAction } from '../policy/decide.js';
+import { DraftKnowledgeBook } from '../policy/draft-info.js';
 import type { SeasonsParams } from '../policy/params.js';
 import type { SeasonsPolicy } from '../policy/types.js';
 import type { A1Client } from './client.js';
@@ -106,6 +107,7 @@ export class A1Room {
   private hostSeat = 0;
   private guestSeat = 1;
   private view: MatchView | null = null;
+  private readonly draftKnowledge = new DraftKnowledgeBook();
   private lastVersion = -1;
   private lastViewAt = 0;
   private activeSeen = false;
@@ -205,6 +207,8 @@ export class A1Room {
     if (view.version < this.lastVersion) return;
     this.lastVersion = Math.max(this.lastVersion, view.version);
 
+    const observedGame = gameOf(view);
+    if (observedGame) this.draftKnowledge.observe(seat, observedGame);
     this.debug('view', { version: view.version, status: view.status, seat, actor: view.currentSeat, myTurn: gameOf(view)?.myTurn });
     if (view.version > (this.inFlight?.version ?? -1)) {
       // 收到比已发送动作更新的 view：旧动作已被服务端接受（或已被后续动作取代）
@@ -230,11 +234,13 @@ export class A1Room {
     if (!game) return;
     let decided: DecidedAction;
     try {
+      const draftInfo = this.draftKnowledge.info(seat);
       decided = decideAction(game, seat, {
         policy: this.options.policy,
         params: this.options.params,
         rngSeed: `${this.options.seed}:${this.matchId}:${seat}:${view.version}:${this.seq}`,
         excluded: this.excluded,
+        ...(draftInfo === undefined ? {} : { draftInfo }),
       });
     } catch (error) {
       this.fail(error instanceof Error ? error : new Error(String(error)));

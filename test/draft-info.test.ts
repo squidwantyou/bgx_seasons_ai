@@ -4,11 +4,15 @@ import type { SeasonsGameView } from '@bgx/seasons/protocol/seasons';
 import { createRng } from '../src/rng.js';
 import { actorOf } from '../src/engine/actor.js';
 import { generateCandidates } from '../src/policy/candidates.js';
+import { decideAction } from '../src/policy/decide.js';
 import {
+  DraftKnowledgeBook,
   DraftKnowledgeTracker,
   fairDraftInfo,
   type FairDraftInfo,
 } from '../src/policy/draft-info.js';
+import { defaultParams } from '../src/policy/params.js';
+import type { DecisionContext, PolicyDecision, SeasonsPolicy } from '../src/policy/types.js';
 
 interface DraftRun {
   states: SeasonsState[];
@@ -224,5 +228,58 @@ describe('轮抽可见知识 tracker', () => {
       (a, b) => a.inferredAtRound - b.inferredAtRound || a.uid - b.uid,
     );
     expect(info.knownDraftRemovals).toEqual(sorted);
+  });
+});
+
+
+describe('DraftKnowledgeBook', () => {
+  it('按座位隔离 live 视图，交错的对方视图不会污染本座知识', () => {
+    const { viewsBySeat } = runDraft('book-isolation', 2);
+    const states = runDraft('book-isolation', 2).states;
+    const book = new DraftKnowledgeBook();
+    // Interleave both seats' views exactly as two A1 bots in one process would.
+    for (let i = 0; i < states.length; i += 1) {
+      for (let seat = 0; seat < 2; seat += 1) {
+        const view = viewsBySeat[seat]![i];
+        if (view) book.observe(seat, view);
+      }
+    }
+    for (let seat = 0; seat < 2; seat += 1) {
+      expect(book.info(seat)).toEqual(fairDraftInfo(seat, viewsBySeat[seat]!));
+    }
+    expect(book.info(0)!.knownOpponentPicks.length).toBeGreaterThan(0);
+  });
+
+  it('reset 清空后 info 返回 undefined', () => {
+    const { viewsBySeat } = runDraft('book-reset', 2);
+    const book = new DraftKnowledgeBook();
+    book.observe(0, viewsBySeat[0]![0]!);
+    expect(book.info(0)).toBeDefined();
+    book.reset();
+    expect(book.info(0)).toBeUndefined();
+  });
+});
+
+describe('decideAction 透传 draftInfo', () => {
+  it('提供 draftInfo 时策略收到同一对象；省略时为 undefined', () => {
+    const { states, viewsBySeat } = runDraft('decide-forward', 2);
+    const view = viewsBySeat[0]![0]!;
+    const info = fairDraftInfo(0, [view]);
+    const seen: (DecisionContext | undefined)[] = [];
+    const policy: SeasonsPolicy = {
+      id: 'capture',
+      decide(_game, candidates, ctx): PolicyDecision {
+        seen.push(ctx);
+        const action = candidates[0];
+        if (!action) throw new Error('no candidate');
+        return { action, candidateIndex: 0, score: 0 };
+      },
+    };
+    expect(states.length).toBeGreaterThan(0);
+    decideAction(view, 0, { policy, params: defaultParams(), rngSeed: 'r', draftInfo: info });
+    expect(seen[0]?.draftInfo).toEqual(info);
+
+    decideAction(view, 0, { policy, params: defaultParams(), rngSeed: 'r' });
+    expect(seen[1]?.draftInfo).toBeUndefined();
   });
 });
