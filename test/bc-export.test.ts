@@ -193,6 +193,16 @@ describe('matchHumanAction', () => {
     expect(wrongMatch.index).toBe(candidates.length);
     expect(wrongMatch.candidates[wrongMatch.index]).toBe(wrongElement);
 
+    const innerReordered = {
+      type: 'organize-all',
+      years: [
+        [1, 3, 2],
+        [4, 5, 6],
+        [7, 8, 9],
+      ],
+    } as unknown as SeasonsAction;
+    expect(matchHumanAction(candidates, innerReordered).matchKind).toBe('exact');
+
     const reorderedYears = {
       type: 'organize-all',
       years: [

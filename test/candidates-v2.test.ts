@@ -53,6 +53,21 @@ describe('候选生成器 v2', () => {
     const candidates = generateCandidatesV2(seasons.view(state, actor, true), actor);
     expect(candidates.some((item) => item.action.type === 'organize-reset')).toBe(true);
     expect(candidates.filter((item) => item.action.type === 'organize').length).toBeLessThanOrEqual(84);
+    expect(candidates.length).toBeLessThanOrEqual(200);
+    const all = candidates.filter((item) => item.action.type === 'organize-all');
+    expect(all.length).toBeGreaterThan(0);
+    const firstAction = all[0]!.action;
+    expect(firstAction.type).toBe('organize-all');
+    if (firstAction.type !== 'organize-all') throw new Error('expected organize-all');
+    expect(firstAction.years.flat()).toHaveLength(9);
+    expect(new Set(firstAction.years.flat()).size).toBe(9);
+    // 同一年的 3 张 uid 是 canonical 升序；外层的年次有意义
+    for (const year of firstAction.years) expect(year).toEqual([...year].sort((a, b) => a - b));
+    const reduced = seasons.reduce(state, actor, firstAction, {
+      now: 0,
+      rng: createRng('v2-organize-all'),
+    });
+    expect(reduced.ok).toBe(true);
   });
 
   it('选骰窗口：draft-dice + 徽章 1/2/3', () => {

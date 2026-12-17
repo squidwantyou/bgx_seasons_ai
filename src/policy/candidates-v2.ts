@@ -494,7 +494,53 @@ function organizeCandidates(view: SeasonsGameView, seat: number): SeasonsAction[
     out.push({ type: 'organize', cardUids: [uids[0] as number, uids[1] as number, uids[2] as number] });
   }
   out.push({ type: 'organize-reset' });
+  out.push(...organizeAllCandidates(player));
   return out;
+}
+
+/**
+ * 反馈 #155 的 `organize-all`：9 张牌分成 3×3，一次锁定。
+ * 全量 1,680 种分配；人类组牌通常按轮抽顺序微调（早抽到的放前一年），
+ * 所以按「年次 × 轮抽位置」排序保留前 128 个，再按 canonical key 稳定排序。
+ * 同一年的 3 张牌用升序 uid 作为 canonical 形式（年内顺序无语义）。
+ */
+function organizeAllCandidates(
+  player: SeasonsGameView['players'][number],
+): SeasonsAction[] {
+  if (player.organizeDone) return [];
+  const cards = player.drafted ?? [];
+  if (cards.length !== 9) return [];
+  const uids = cards.map((card) => card.u);
+  const scored: { action: SeasonsAction; score: number }[] = [];
+  for (const first of combinations(9, 3)) {
+    const firstSet = new Set(first);
+    const rest = [0, 1, 2, 3, 4, 5, 6, 7, 8].filter((index) => !firstSet.has(index));
+    // 轮抽位置越大（越晚抽到）越应该放后一年
+    const firstScore = first.reduce((sum, index) => sum + index, 0);
+    for (const secondPick of combinations(6, 3)) {
+      const second = secondPick.map((index) => rest[index]!);
+      const secondSet = new Set(second);
+      const third = rest.filter((index) => !secondSet.has(index));
+      const score =
+        firstScore +
+        second.reduce((sum, index) => sum + index, 0) * 2 +
+        third.reduce((sum, index) => sum + index, 0) * 3;
+      const years = [first, second, third].map((indices) =>
+        indices.map((index) => uids[index]!).sort((a, b) => a - b),
+      ) as [
+        [number, number, number],
+        [number, number, number],
+        [number, number, number],
+      ];
+      scored.push({ action: { type: 'organize-all', years }, score });
+    }
+  }
+  scored.sort(
+    (a, b) =>
+      b.score - a.score ||
+      stableStringify(a.action).localeCompare(stableStringify(b.action)),
+  );
+  return scored.slice(0, 128).map(({ action }) => action);
 }
 
 function choiceCandidates(
@@ -834,6 +880,7 @@ const KIND_CAP: Record<string, number> = {
   'end-turn': 1,
   'draft-pick': 9,
   organize: 128,
+  'organize-all': 128,
   'organize-reset': 1,
   'draft-dice': 5,
   summon: 80,

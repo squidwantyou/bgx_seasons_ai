@@ -111,22 +111,43 @@ function stripPayment(value: unknown): unknown {
 }
 
 /**
- * Find the human action in the candidate list. Order-insensitive payment
- * sources are ignored only for the second pass; array order is never sorted,
- * because e.g. organize-all years are positional.
+ * organize-all 的 `years` 外层 3 个槽位有位置语义（第 1/2/3 年），
+ * 但每年内部 3 张牌是集合：UI 按点击顺序发送，引擎不看顺序。
+ * 其余动作的数组顺序（支付来源等）不在 canonical 形式里排序。
+ */
+export function canonicalizeDecisionAction(action: SeasonsAction): SeasonsAction {
+  if (action.type !== 'organize-all') return action;
+  const years = action.years;
+  if (!Array.isArray(years) || years.length !== 3) return action;
+  return {
+    ...action,
+    years: years.map((year) =>
+      Array.isArray(year) ? [...year].sort((a, b) => a - b) : year,
+    ) as typeof years,
+  };
+}
+
+/**
+ * Find the human action in the candidate list. Payment sources are ignored
+ * only for the second pass; array order is never sorted, except the inner
+ * set within one organize-all year (outer year positions stay positional).
  */
 export function matchHumanAction(
   candidates: readonly SeasonsAction[],
   human: SeasonsAction,
 ): HumanMatch {
-  const exactKey = stableStringify(human);
-  const exactIndex = candidates.findIndex((candidate) => stableStringify(candidate) === exactKey);
+  const normalizedHuman = canonicalizeDecisionAction(human);
+  const exactKey = stableStringify(normalizedHuman);
+  const exactIndex = candidates.findIndex(
+    (candidate) => stableStringify(canonicalizeDecisionAction(candidate)) === exactKey,
+  );
   if (exactIndex >= 0) {
     return { candidates: [...candidates], index: exactIndex, matchKind: 'exact', forced: false };
   }
-  const looseKey = stableStringify(stripPayment(human));
+  const looseKey = stableStringify(stripPayment(normalizedHuman));
   const looseIndex = candidates.findIndex(
-    (candidate) => stableStringify(stripPayment(candidate)) === looseKey,
+    (candidate) =>
+      stableStringify(stripPayment(canonicalizeDecisionAction(candidate))) === looseKey,
   );
   if (looseIndex >= 0) {
     return { candidates: [...candidates], index: looseIndex, matchKind: 'payment_only', forced: false };

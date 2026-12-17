@@ -6,7 +6,7 @@
 
 - `src/training/bc-export.ts`
   - `exportBcMatch({matchId, engineFingerprint, frames, actions})`：纯函数，按 `state_seq` 升序解码快照，喂给每个座位的 `DraftKnowledgeTracker`；在决策帧取 `seasons.view(state, seat, true)` 与该座位 `snapshot()`。
-  - `matchHumanAction(candidates, human)`：先 `stableStringify` 精确匹配；再忽略 `paidSources`/`paidElements`/`discountedElements` 字段（**不排序数组**，`organize-all.years` 是位置语义）做第二遍匹配，记 `payment_only`；两遍都找不到时把人类动作追加到候选末尾，记 `forced=true`（仅用于 BC）。
+  - `matchHumanAction(candidates, human)`：先对双方做 `canonicalizeDecisionAction`（`organize-all` 每年内部 uid 升序，消除点击顺序差异；外层年份槽位仍按位置语义），再 `stableStringify` 精确匹配；再忽略 `paidSources`/`paidElements`/`discountedElements` 字段做第二遍匹配，记 `payment_only`；两遍都找不到时把人类动作追加到候选末尾，记 `forced=true`（仅用于 BC）。
   - `isDecisionAction`：跳过 `resign`/`undo`/`console*` 等记账动作。
 - `scripts/export-bc.ts` / `pnpm bc:export`：读 `<dir>/<match>.actions.json` 与 `<match>.frames.json`，流式写 JSONL 与 summary。
 
@@ -60,5 +60,5 @@ npx tsx --tsconfig tsconfig.runtime.json scripts/export-bc.ts \
 
 ## 已知限制
 
-- 候选 v2 的 organize 阶段只生成旧式 `organize`；新版 UI 的人类 `organize-all` 会落入 `forced`。待候选 v2 支持 `organize-all` 后再消除。
+- `organize-all` 全量有 1,680 种分配，候选 v2 只保留 beam 前 128（全局上限内实际 115 个）；91 条真实人类 `organize-all` 中 51 条 exact、40 条 forced。旧式 `organize` 与旧样本的 100% 覆盖保留。
 - 损坏帧不会中断整局，但会让后续状态缺少该帧的轮抽观察，相关动作计 `skippedNoFrame`。

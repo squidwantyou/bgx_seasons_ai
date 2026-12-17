@@ -23,7 +23,7 @@ type, so the same view always yields the same list.
 
 ## Coverage
 
-* Actions: `draft-pick`, `organize`, `organize-reset`, `draft-dice`,
+* Actions: `draft-pick`, `organize`, `organize-all`, `organize-reset`, `draft-dice`,
   `summon`, `summon-otus`, `activate`, `transmute`, `transmute-batch`,
   `use-badge` 1–4, `end-turn`.
 * Choices: `element_alloc`, `element_pick`, `element_multi`, `card_list`,
@@ -34,11 +34,14 @@ type, so the same view always yields the same list.
 * Payment variants: summon/activate get a small set of reserve-first /
   card-first / balanced splits; flexible-cost cards only emit declared
   variants (the engine rejects the bare action).
-* `organize` emits all 84 combinations; the dragon-skull sacrifice emits all
-  C(n,3) combinations; `element_alloc` / `energy_discard` / `energy_swap`
+* `organize` emits all 84 combinations (legacy one-year-at-a-time flow).
+  `organize-all` enumerates all 1,680 3×3 partitions and keeps the top 128 by
+  the beam score `Σ(yearIndex × draftIndex)` (humans organize close to draft
+  order), with each year's uids sorted ascending so year-internal click order
+  is canonical; the dragon-skull sacrifice emits all C(n,3) combinations; `element_alloc` / `energy_discard` / `energy_swap`
   enumerate bounded integer allocations plus pure/uniform/greedy extremes.
 
-Quotas (`KIND_CAP`): end-turn 1, draft 9, organize 128, reset 1, dice 5,
+Quotas (`KIND_CAP`): end-turn 1, draft 9, organize 128, organize-all 128, reset 1, dice 5,
 summon 80, otus 40, activate 80, transmute 4, batch 64, badge 12,
 resolve-choice 200; global limit 200.
 
@@ -64,6 +67,14 @@ and `abilityKey` ignored):
 | end-turn | 172/172 |
 | resolve-choice | 247/247 |
 | **total** | **989/989 (100%)** |
+
+For `organize-all` (feedback #155, 2026-12-17): the 200 global cap is shared
+with legacy `organize` (84) and `organize-reset` (1), so a fresh organize
+view emits 115 `organize-all` candidates. On the 91 human `organize-all`
+actions from 77 production matches, the draft-order beam covers **51/91
+exact** (the earlier card-value beam covered 12/91). Year-internal uid order
+is sorted ascending in both candidates and BC matching; swapping year slots
+remains a mismatch.
 
 The 989 decisions are a smoke sample, not the full 15k corpus. Two misses in
 the first pass were fixed: one three-colour `transmute-batch` was cut by the
