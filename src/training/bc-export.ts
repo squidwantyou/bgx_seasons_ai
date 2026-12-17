@@ -6,6 +6,7 @@
  * φ_rule can use. The knowledge is derived from the observer's own view
  * sequence, so frames must be fed in ascending state order.
  */
+import { createHash } from 'node:crypto';
 import zlib from 'node:zlib';
 import { seasons, type SeasonsState } from '@bgx/seasons/server/engine';
 import type { SeasonsAction, SeasonsGameView } from '@bgx/seasons/protocol/seasons';
@@ -13,8 +14,17 @@ import { stableStringify } from '../policy/candidates.js';
 import { generateCandidatesV2 } from '../policy/candidates-v2.js';
 import { DraftKnowledgeTracker, type FairDraftInfo } from '../policy/draft-info.js';
 
-export const BC_SAMPLE_VERSION = 1;
+export const BC_SAMPLE_VERSION = 2;
 export const BC_GENERATOR_VERSION = 'candidates-v2';
+
+/** Deterministic 80/20 split by match, so no match ever crosses train/val. */
+export type BcSplit = 'train' | 'val';
+
+/** 1 in 5 matches is validation, keyed by the match id (stable as data grows). */
+export function splitForMatch(matchId: string): BcSplit {
+  const digest = createHash('sha256').update(matchId).digest();
+  return digest.readUInt32BE(0) % 5 === 0 ? 'val' : 'train';
+}
 
 /** One frame row from the dump: state_seq is the action seq offset by the match base. */
 export interface BcDumpFrame {
@@ -37,6 +47,9 @@ export interface BcSampleMetadata {
   readonly matchId: string;
   readonly seat: number;
   readonly seq: number;
+  /** Deterministic match-level 80/20 split (hash of matchId). */
+  readonly split: BcSplit;
+  readonly playerCount: number;
 }
 
 export type BcMatchKind = 'exact' | 'payment_only' | 'forced';
@@ -282,6 +295,8 @@ export function exportBcMatch(options: ExportBcMatchOptions): BcExportResult {
         matchId: options.matchId,
         seat: item.entry.seat,
         seq: item.entry.seq,
+        split: splitForMatch(options.matchId),
+        playerCount: frame.view.playerCount,
       },
       phase: frame.view.phase,
       view: frame.view,

@@ -11,6 +11,7 @@ import {
   exportBcMatch,
   isDecisionAction,
   matchHumanAction,
+  splitForMatch,
   type BcDumpAction,
   type BcDumpFrame,
 } from '../src/training/bc-export.js';
@@ -87,12 +88,14 @@ describe('BC 样本导出', () => {
       expect(sample.forced).toBe(false);
       expect(sample.matchKind).toBe('exact');
       expect(sample.metadata).toMatchObject({
-        sampleVersion: 1,
+        sampleVersion: 2,
         generatorVersion: 'candidates-v2',
         engineFingerprint: 'fp',
         matchId: 'm-2p',
         seat: action.seat,
         seq: action.seq,
+        split: splitForMatch('m-2p'),
+        playerCount: 2,
       });
       expect(sample.phase).toBe('draft');
       expect(stableStringify(sample.candidates[sample.humanIndex])).toBe(stableStringify(human));
@@ -159,6 +162,16 @@ describe('BC 样本导出', () => {
     expect(isDecisionAction({ type: 'resign' })).toBe(false);
     expect(isDecisionAction({ type: 'undo' })).toBe(false);
     expect(isDecisionAction({ type: 'draft-pick', cardUid: 1 })).toBe(true);
+  });
+
+  it('splitForMatch 由 matchId 确定性决定，整局不跨 train/val，约 80/20', () => {
+    expect(splitForMatch('m-2p')).toBe(splitForMatch('m-2p'));
+    let val = 0;
+    for (let index = 0; index < 1000; index += 1) {
+      if (splitForMatch(`match-${index}`) === 'val') val += 1;
+    }
+    expect(val).toBeGreaterThan(120);
+    expect(val).toBeLessThan(280);
   });
 });
 
