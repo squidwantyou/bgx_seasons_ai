@@ -1,7 +1,7 @@
 # NN 训练接线：训练框架与评估口径（T9.21）
 
-> 2026-12-18 · 状态：**评估口径已落地**（`pnpm bc:eval`），**训练框架已定案**（外部 PyTorch；
-> 本机无 torch/numpy、只有 3.7G 内存，不装重型依赖）。下一步按 M1 做特征编码器与模型。
+> 2026-12-19 · 状态：**评估口径已落地**（`pnpm bc:eval`），**训练框架已定案**（外部 PyTorch；
+> 本机无 torch/numpy、只有 3.7G 内存，不装重型依赖）。**M0 φ_rule 16 维已完成并对拍**，下一步 M1 特征/token 编码器与模型。
 
 ## 0. 现阶段产物
 
@@ -10,6 +10,7 @@
 | BC 样本 v2 | `data/bc/human-samples.jsonl.gz` | 246 局 / 36,797 样本；train 30,758 / val 6,039（按 match 哈希 80/20，整局不跨集） |
 | 样本 schema | `src/training/bc-export.ts` | `metadata{sampleVersion,generatorVersion,engineFingerprint,matchId,seat,seq,split,playerCount}`、`phase`、`view`、`draftInfo`、`candidates`、`humanAction`、`humanIndex`、`matchKind`、`forced` |
 | 离线评估 | `src/training/bc-eval.ts` + `scripts/eval-bc.ts`（`pnpm bc:eval`） | 在 held-out 样本上算 top-1，按 phase / playerCount / matchKind / split 汇总；只看 `view+draftInfo+candidates` |
+| φ_rule 16 维 | `src/nn/phi-rule.ts` + `test/phi-rule.test.ts` | `computePhiRule(view,seat,action)` / `phiRule(...)` 返回 `{phi, exact}`；200 随机局面对拍通过 |
 | 模型规格 | `docs/seasons-ai-nn-architecture.md`（在 `bgx_seasons/docs/games/`） | base 224,852 参数、φ_rule 16 维、token 编码、FiLM、双线性打分头 |
 | 设计稿 | `docs/seasons-ai-nn-design.md`（在 `bgx_seasons/docs/games/`） | v0.2 裁定稿 |
 
@@ -57,7 +58,7 @@
 
 ## 3. 下一步
 
-1. **M1 特征编码器**：`src/nn/` 实现架构稿 §4/§5 的 token 编码与 φ_rule 16 维纯函数；φ_rule 与引擎 dry-run 在 200 个随机局面对拍（不一致修函数）。
+1. **M1 特征编码器**：`src/nn/` 实现架构稿 §4/§5 的 token 编码。φ_rule 16 维纯函数已完成（2026-12-19，200 随机局面对拍通过）；剩余状态/动作 token 编码与 Python 侧镜像。
 2. **M1 模型**：`tools/nn/model.py`（PyTorch base 224,852）+ `src/nn/model.ts`（TS 前向），随机输入 100 组 parity `<1e-5`。
 3. **M2 BC**：shard 导出 → `train_bc.py` → 用同一 `bc:eval` 口径（把 NN 包成 `SeasonsPolicy`）复测，对比 §2.3 基线。
 4. **评测脚本接入**：`bc:eval` 现已覆盖 heuristic-v1 / heuristic-v3 / random / greedy；NN 落地后加一个 `--policy nn --weights ...` 分支即可复用全部统计。
