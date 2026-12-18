@@ -1,0 +1,72 @@
+# NN 训练接线：训练框架与评估口径（T9.21）
+
+> 2026-12-18 · 状态：**评估口径已落地**（`pnpm bc:eval`），**训练框架已定案**（外部 PyTorch；
+> 本机无 torch/numpy、只有 3.7G 内存，不装重型依赖）。下一步按 M1 做特征编码器与模型。
+
+## 0. 现阶段产物
+
+| 项 | 位置 | 说明 |
+|---|---|---|
+| BC 样本 v2 | `data/bc/human-samples.jsonl.gz` | 246 局 / 36,797 样本；train 30,758 / val 6,039（按 match 哈希 80/20，整局不跨集） |
+| 样本 schema | `src/training/bc-export.ts` | `metadata{sampleVersion,generatorVersion,engineFingerprint,matchId,seat,seq,split,playerCount}`、`phase`、`view`、`draftInfo`、`candidates`、`humanAction`、`humanIndex`、`matchKind`、`forced` |
+| 离线评估 | `src/training/bc-eval.ts` + `scripts/eval-bc.ts`（`pnpm bc:eval`） | 在 held-out 样本上算 top-1，按 phase / playerCount / matchKind / split 汇总；只看 `view+draftInfo+candidates` |
+| 模型规格 | `docs/seasons-ai-nn-architecture.md`（在 `bgx_seasons/docs/games/`） | base 224,852 参数、φ_rule 16 维、token 编码、FiLM、双线性打分头 |
+| 设计稿 | `docs/seasons-ai-nn-design.md`（在 `bgx_seasons/docs/games/`） | v0.2 裁定稿 |
+
+## 1. 训练框架（定案）
+
+- **框架：PyTorch 2.x（CPU 或 GPU 均可）**，在外部机器/独立环境跑；本机只做数据导出、编码契约、TS 前向与离线评估。
+- **不在本机装**：本机 3.7G 内存，`python3` 无 `torch`/`numpy`；训练环境要求 `torch>=2.1`、`numpy`（可选 GPU）。
+- 训练目录计划（M1 建）：`tools/nn/`（`dataset.py` / `model.py` / `train_bc.py` / `eval.py`），与 TS 仓同仓库、同卡表 hash；模型结构严格按架构稿 §3–§6（base 224,852 参数）。
+- **数据契约**：BC 样本原样作为训练输入；编码器是唯一共享契约——TS 推理侧与 Python 训练侧必须实现同一套特征/ token 编码（架构稿 §4/§5）。训练脚本不读引擎内部状态，只读样本的 `view + draftInfo + candidates + φ_rule`。
+- **shard 计划**（M2）：JSONL 按 `split` 过滤后编码为紧凑 shard（每条含 `stateTokens`、`candidateTokens`、`candidateMask`、`phiRule(16)`、`humanIndex`、`matchId`、`seq`、`playerCount`、`phase`）；整局同 shard 或按 match 记录，val 不参与训练/早停选型。
+- **损失**：masked cross-entropy（在候选上做 softmax），支付/ability 变体可做软标签；辅助头按架构稿 §5.4 加 `0.5 L_value + 0.2 L_delta + 0.1 L_score`（需要 `(view, action, next_view)`，自对弈生成）。
+- **权重契约**：float32 + metadata（`cardPoolHash`、scores 归一化常量、版本号）；PyTorch ↔ TS 前向 parity：100 个随机输入误差 `< 1e-5`。TS 前向需在单决策 `< 2ms`（含候选生成）。
+- **实现顺序**：M0（候选 v2 + 覆盖率 + φ_rule 对拍）→ M1（特征编码器 + PyTorch 模型 + TS 前向 + parity）→ M2（BC 训练 + held-out 评估）→ M3（2p PPO）。
+
+## 2. 评估口径（已落地）
+
+### 2.1 BC top-1（离线、held-out match）
+
+- **口径**：每条样本用策略在样本自带的 `candidates` 上决策，比较 `decision.candidateIndex === sample.humanIndex`；策略抛错或返回越界下标计 `errors` 且算 miss，不中断整轮。
+- **划分**：只用 `metadata.split === 'val'`（`pnpm bc:eval` 默认 `--split val`）；val 6,039 条 / 129 局（2p）。train 不用于选型。
+- **顺序**：`bc:eval` 按 JSONL 原顺序流式读；单线程、`NODE_OPTIONS=--max-old-space-size=512` 可跑（6039 条约 30s）。
+- **tie-break 种子**：`bc-eval:<matchId>:<seq>`（`--seed` 可改前缀）→ 结果可复现。
+- **分组**：`byPhase`（draft / organize / play）、`byPlayerCount`、`byMatchKind`（exact / payment_only / forced）、`bySplit`；每桶给 samples / matched / errors / top1。
+- **注意**：`organize` 候选是 149–201 个 3×3 分配组合且人类选择不唯一（同名牌、同分分配），top-1 天然很低，**不能**当强度指标；主指标看 draft / play。`forced` 只有 56 条，仅作参考。
+
+### 2.2 棋力评估（M2/M3 用）
+
+- 1000 局、奇偶换座、Wilson 95% CI：vs Genome v3 ≥80%（目标 85%）、vs heuristic-v1 ≥85%、vs random ≥95%（架构稿 §8.2）。
+- 单决策延迟 p50/p95；泄漏测试（隐藏字段哨兵、rng 扰动、fairDraftInfo 子集/首抽不可见）。
+
+### 2.3 基线（2026-12-18，val 6,039 条，2p）
+
+命令：`NODE_OPTIONS=--max-old-space-size=512 pnpm bc:eval -- --split val --policy <name> [--genome data/evolve-v3/champion.json]`
+
+| 策略 | 整体 top-1 | draft (774) | organize (169) | play (5,096) |
+|---|---:|---:|---:|---:|
+| random-legal-v1 | 19.84% | 34.11% | 1.18% | 18.29% |
+| heuristic-v1 | 39.49% | 37.34% | 8.88% | 40.84% |
+| heuristic-v3（champion） | **48.17%** | **49.35%** | 5.92% | **49.39%** |
+
+按 matchKind（heuristic-v1 / v3）：exact 39.66% / 49.10%，payment_only 42.43% / 39.47%，forced 5.36% / 7.14%。
+（champion genome：`data/evolve-v3/champion.json`，`draftPrior` 默认 true。）
+
+**NN 目标**：M2 的 BC 模型 val top-1 应显著高于 heuristic-v3 的 48.17%（draft/play 分别对比），同时棋力门槛按 §2.2。
+
+## 3. 下一步
+
+1. **M1 特征编码器**：`src/nn/` 实现架构稿 §4/§5 的 token 编码与 φ_rule 16 维纯函数；φ_rule 与引擎 dry-run 在 200 个随机局面对拍（不一致修函数）。
+2. **M1 模型**：`tools/nn/model.py`（PyTorch base 224,852）+ `src/nn/model.ts`（TS 前向），随机输入 100 组 parity `<1e-5`。
+3. **M2 BC**：shard 导出 → `train_bc.py` → 用同一 `bc:eval` 口径（把 NN 包成 `SeasonsPolicy`）复测，对比 §2.3 基线。
+4. **评测脚本接入**：`bc:eval` 现已覆盖 heuristic-v1 / heuristic-v3 / random / greedy；NN 落地后加一个 `--policy nn --weights ...` 分支即可复用全部统计。
+
+## 4. 复现与限制
+
+- 评估命令示例：
+  - `pnpm bc:eval -- --split val --policy heuristic-v1 --out data/bc/eval-heuristic-v1.json`
+  - `pnpm bc:eval -- --split val --policy heuristic-v3 --genome data/evolve-v3/champion.json --out data/bc/eval-heuristic-v3.json`
+  - `pnpm bc:eval -- --split val --policy random --out data/bc/eval-random.json`
+- `data/` 已被 `.gitignore` 忽略；基线 report JSON 留本机 `data/bc/eval-*.json`，不入库。
+- 本机限制：无 torch/numpy、可用内存约 <1.5G；不并行构建、不做重型训练。
