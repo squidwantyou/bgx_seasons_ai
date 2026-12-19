@@ -1,7 +1,7 @@
 # NN 训练接线：训练框架与评估口径（T9.21）
 
-> 2026-12-19 · 状态：**评估口径已落地**（`pnpm bc:eval`），**训练框架已定案**（外部 PyTorch；
-> 本机无 torch/numpy、只有 3.7G 内存，不装重型依赖）。**M0 φ_rule 16 维已完成并对拍**；**M1 特征/token 编码器（TS + Python 镜像）已完成并对拍**，下一步 M1 PyTorch 模型与 TS 前向。
+> 2026-12-20 · 状态：**评估口径已落地**（`pnpm bc:eval`），**训练框架已定案**（外部 PyTorch；
+> 本机无 torch/numpy、只有 3.7G 内存，不装重型依赖）。**M0 φ_rule 16 维已完成并对拍**；**M1 特征/token 编码器（TS + Python 镜像）已完成并对拍**；**M1 模型（TS 前向 + Python 参考对拍 + PyTorch 训练侧）已完成**，下一步 M2 BC 训练。
 
 ## 0. 现阶段产物
 
@@ -13,18 +13,19 @@
 | φ_rule 16 维 | `src/nn/phi-rule.ts` + `test/phi-rule.test.ts` | `computePhiRule(view,seat,action)` / `phiRule(...)` 返回 `{phi, exact}`；200 随机局面对拍通过 |
 | M1 token 编码器 | `src/nn/card-table.ts` + `src/nn/encoder.ts` + `scripts/nn_encoder.py` + `test/nn-encoder.test.ts` | `encodeState`/`encodeAction`/`encodeSample`；词表/95 张卡静态 20 维、动态 16 维；TS 与 Python 对拍 40 个随机 A2 局面（draft/play/choice、2p/4p）逐字段一致 |
 | 卡表快照 | `data/nn/card_table.json`（`pnpm nn:card-table`，gitignored） | Python 训练侧读的词表/卡表；`cardPoolHash=53c39d65ee84a871`（2026-12-19）；hash 变化即训练缓存作废 |
-| 模型规格 | `docs/seasons-ai-nn-architecture.md`（在 `bgx_seasons/docs/games/`） | base 224,852 参数、φ_rule 16 维、token 编码、FiLM、双线性打分头 |
+| M1 模型 | `src/nn/model.ts` + `scripts/nn_model_ref.py` + `tools/nn/model.py` + `test/nn-model.test.ts` | TS 前向（权重校验/前向/权重文件解析）；Python 标准库参考前向；PyTorch 训练侧（`NnModel`、`collate`、权重导入导出，本机无 torch 未执行）；实测 **229,932** 参数 |
+| 模型规格 | `docs/seasons-ai-nn-architecture.md`（在 `bgx_seasons/docs/games/`） | 架构稿 base 224,852 参数、φ_rule 16 维、token 编码、FiLM、双线性打分头 |
 | 设计稿 | `docs/seasons-ai-nn-design.md`（在 `bgx_seasons/docs/games/`） | v0.2 裁定稿 |
 
 ## 1. 训练框架（定案）
 
 - **框架：PyTorch 2.x（CPU 或 GPU 均可）**，在外部机器/独立环境跑；本机只做数据导出、编码契约、TS 前向与离线评估。
 - **不在本机装**：本机 3.7G 内存，`python3` 无 `torch`/`numpy`；训练环境要求 `torch>=2.1`、`numpy`（可选 GPU）。
-- 训练目录计划（M1 建）：`tools/nn/`（`dataset.py` / `model.py` / `train_bc.py` / `eval.py`），与 TS 仓同仓库、同卡表 hash；模型结构严格按架构稿 §3–§6（base 224,852 参数）。编码器镜像按本仓库既有约定放在 `scripts/nn_encoder.py`（CLI 读 `--card-table` / `--input`），卡表快照用 `pnpm nn:card-table` 导出到 `data/nn/card_table.json`。
+- 训练目录计划（M1 建）：`tools/nn/`（`dataset.py` / `model.py` / `train_bc.py` / `eval.py`），与 TS 仓同仓库、同卡表 hash；模型结构按架构稿 §3–§6。**实际参数量 229,932**（`nnModelParameterCount()` 与 PyTorch `parameter_count()` 一致）：架构稿 224,852 与实现的差异来自 effectKeys 词表 95 行（94+1 unknown）、卡 id 嵌入 96 行、token_type/region 各 8 行×64 维、FiLM 2×2,048 参数、static/dynamic 线性层偏置，以及架构稿个别行算术误差；以代码与权重文件为准。编码器镜像按本仓库既有约定放在 `scripts/nn_encoder.py`（CLI 读 `--card-table` / `--input`），卡表快照用 `pnpm nn:card-table` 导出到 `data/nn/card_table.json`。
 - **数据契约**：BC 样本原样作为训练输入；编码器是唯一共享契约——TS 推理侧与 Python 训练侧必须实现同一套特征/ token 编码（架构稿 §4/§5）。训练脚本不读引擎内部状态，只读样本的 `view + draftInfo + candidates + φ_rule`。
 - **shard 计划**（M2）：JSONL 按 `split` 过滤后编码为紧凑 shard（每条含 `stateTokens`、`candidateTokens`、`candidateMask`、`phiRule(16)`、`humanIndex`、`matchId`、`seq`、`playerCount`、`phase`）；整局同 shard 或按 match 记录，val 不参与训练/早停选型。
 - **损失**：masked cross-entropy（在候选上做 softmax），支付/ability 变体可做软标签；辅助头按架构稿 §5.4 加 `0.5 L_value + 0.2 L_delta + 0.1 L_score`（需要 `(view, action, next_view)`，自对弈生成）。
-- **权重契约**：float32 + metadata（`cardPoolHash`、scores 归一化常量、版本号）；PyTorch ↔ TS 前向 parity：100 个随机输入误差 `< 1e-5`。TS 前向需在单决策 `< 2ms`（含候选生成）。
+- **权重契约**：float32 + metadata（`cardPoolHash`、scores 归一化常量、版本号）；PyTorch ↔ TS 前向 parity：100 个随机输入误差 `< 1e-5`（已由 TS ↔ Python 参考前向 100 例验证）。TS 前向目标单决策 `< 2ms`（含候选生成）；**2026-12-20 实测 TS 前向 ≈13.05ms/决策、完整 decision（候选+φ+编码+前向，5 候选）≈12.7ms，尚未达标**，列为 M1 后续性能子项（权重缓存/typed array/矩阵乘优化），不改数值。
 - **上线规则（2026-12-19 主人授权）**：一旦 NN 策略经评估确实强于当前 chushou 线上策略，直接把新引擎打包进 chushou 并重启上线，不用再等批准；更新前备份旧 `engine.mjs`/`genome.json`，更新后验证并记录回滚方式。
 - **实现顺序**：M0（候选 v2 + 覆盖率 + φ_rule 对拍）→ M1（特征编码器 + PyTorch 模型 + TS 前向 + parity）→ M2（BC 训练 + held-out 评估）→ M3（2p PPO）。
 
@@ -62,8 +63,8 @@
 ## 3. 下一步
 
 1. ~~**M1 特征编码器**~~：已完成（2026-12-19）——`src/nn/{card-table,encoder}.ts` + `scripts/nn_encoder.py` + `scripts/export-nn-card-table.ts`；`test/nn-encoder.test.ts` 对拍 40 个随机 A2 局面（draft/play/choice、2p/4p、含 fairDraftInfo 非空知识）逐字段一致。
-2. **M1 模型**：`tools/nn/model.py`（PyTorch base 224,852）+ `src/nn/model.ts`（TS 前向），随机输入 100 组 parity `<1e-5`。
-3. **M2 BC**：shard 导出 → `train_bc.py` → 用同一 `bc:eval` 口径（把 NN 包成 `SeasonsPolicy`）复测，对比 §2.3 基线。
+2. ~~**M1 模型**~~：已完成（2026-12-20）——`src/nn/model.ts`（TS 前向、权重校验/文件解析）、`scripts/nn_model_ref.py`（Python 标准库参考前向）、`tools/nn/model.py`（PyTorch 训练侧：`NnModel`/`collate`/权重导入导出，本机无 torch 未执行、仅 `py_compile`）、`test/nn-model.test.ts`（参数表与 229,932 计数、权重校验、真实样本形状、6 个真实 A2 样本 + 100 组随机输入 TS↔Python 参考 `<1e-5`）。**性能待办**：TS 前向实测 ≈13ms/决策，未达 `<2ms` 目标；后续优化不改变数值。
+3. **M2 BC**：shard 导出 → `tools/nn/train_bc.py` → 用同一 `bc:eval` 口径（把 NN 包成 `SeasonsPolicy`）复测，对比 §2.3 基线；PyTorch 侧需在外部 torch 环境跑通并验 `model.py`。
 4. **评测脚本接入**：`bc:eval` 现已覆盖 heuristic-v1 / heuristic-v3 / random / greedy；NN 落地后加一个 `--policy nn --weights ...` 分支即可复用全部统计。
 
 ## 4. 复现与限制
@@ -74,3 +75,6 @@
   - `pnpm bc:eval -- --split val --policy random --out data/bc/eval-random.json`
 - `data/` 已被 `.gitignore` 忽略；基线 report JSON 留本机 `data/bc/eval-*.json`，不入库。
 - 本机限制：无 torch/numpy、可用内存约 <1.5G；不并行构建、不做重型训练。
+- `tools/nn/model.py` 依赖 `torch>=2.1`，本机只做过 `python3 -m py_compile`；首次在训练环境使用前先跑其 CLI 与 `scripts/nn_model_ref.py` 对拍（同一 fixture 输入/输出格式）。
+- M1 模型对拍 fixture 生成沿用 `test/nn-encoder.test.ts` 的 `collectFixtureSamples` + `encodeSample`；真实样本 6 个（3 draft/3 play）、随机合成 100 组，容差 1e-5。
+- 权重文件 JSON 结构 `{version, cardPoolHash, config, metadata, parameters:{name:{shape,data}}}`；`buildNnModelFile()` 用 float32 写出，`parseNnModelFile()` 校验参数名/形状/长度。
