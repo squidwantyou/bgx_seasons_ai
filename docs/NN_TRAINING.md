@@ -23,6 +23,7 @@
 - **shard 计划**（M2）：JSONL 按 `split` 过滤后编码为紧凑 shard（每条含 `stateTokens`、`candidateTokens`、`candidateMask`、`phiRule(16)`、`humanIndex`、`matchId`、`seq`、`playerCount`、`phase`）；整局同 shard 或按 match 记录，val 不参与训练/早停选型。
 - **损失**：masked cross-entropy（在候选上做 softmax），支付/ability 变体可做软标签；辅助头按架构稿 §5.4 加 `0.5 L_value + 0.2 L_delta + 0.1 L_score`（需要 `(view, action, next_view)`，自对弈生成）。
 - **权重契约**：float32 + metadata（`cardPoolHash`、scores 归一化常量、版本号）；PyTorch ↔ TS 前向 parity：100 个随机输入误差 `< 1e-5`。TS 前向需在单决策 `< 2ms`（含候选生成）。
+- **上线规则（2026-12-19 主人授权）**：一旦 NN 策略经评估确实强于当前 chushou 线上策略，直接把新引擎打包进 chushou 并重启上线，不用再等批准；更新前备份旧 `engine.mjs`/`genome.json`，更新后验证并记录回滚方式。
 - **实现顺序**：M0（候选 v2 + 覆盖率 + φ_rule 对拍）→ M1（特征编码器 + PyTorch 模型 + TS 前向 + parity）→ M2（BC 训练 + held-out 评估）→ M3（2p PPO）。
 
 ## 2. 评估口径（已落地）
