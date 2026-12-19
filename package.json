@@ -38,7 +38,8 @@
     "draft:decide": "tsx --tsconfig tsconfig.runtime.json scripts/draft-decide.ts",
     "draft:embed": "python3 scripts/draft-embed.py",
     "bc:export": "tsx --tsconfig tsconfig.runtime.json scripts/export-bc.ts",
-    "bc:eval": "tsx --tsconfig tsconfig.runtime.json scripts/eval-bc.ts"
+    "bc:eval": "tsx --tsconfig tsconfig.runtime.json scripts/eval-bc.ts",
+    "nn:card-table": "tsx --tsconfig tsconfig.runtime.json scripts/export-nn-card-table.ts"
   },
   "dependencies": {
     "@bgx/game-kit": "link:../boardgamex/packages/game-kit",
