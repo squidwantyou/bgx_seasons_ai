@@ -1,5 +1,7 @@
 import {
   NN_ACTION_TYPES,
+  NN_CARD_DYNAMIC_DIMENSIONS,
+  NN_CARD_STATIC_DIMENSIONS,
   NN_CARD_TRIGGERS,
   NN_CARD_TYPES,
   nnCardTable,
@@ -19,6 +21,8 @@ import type {
  *   `tools/nn/model.py` 的 PyTorch `state_dict` 一一对应。
  * - 前向语义与 `scripts/nn_model_ref.py` 的纯 stdlib 参考实现逐行相同，
  *   `test/nn-model.test.ts` 做数值对拍。
+ * - 热路径在创建模型时把权重复制进 `Float64Array`，并用复用的 scratch 缓冲区完成
+ *   整次前向（不再为每个 token/头分配数组）；算术顺序与参考实现保持一致。
  */
 
 export const NN_MODEL_VERSION = 1 as const;
@@ -180,92 +184,6 @@ function assertWeights(weights: NnModelWeights): void {
   }
 }
 
-function get(weights: NnModelWeights, name: string): NnTensor {
-  const tensor = weights[name];
-  if (!tensor) throw new Error(`nn model: missing tensor ${name}`);
-  return tensor;
-}
-
-function linear(
-  weights: NnModelWeights,
-  name: string,
-  x: readonly number[],
-): number[] {
-  const weight = get(weights, `${name}.weight`);
-  const bias = weights[`${name}.bias`];
-  const outDim = weight.shape[0]!;
-  const inDim = weight.shape[1]!;
-  const out = new Array<number>(outDim).fill(0);
-  for (let row = 0; row < outDim; row += 1) {
-    let sum = bias?.data[row] ?? 0;
-    const offset = row * inDim;
-    for (let i = 0; i < inDim; i += 1) {
-      sum += weight.data[offset + i]! * (x[i] ?? 0);
-    }
-    out[row] = sum;
-  }
-  return out;
-}
-
-function relu(values: readonly number[]): number[] {
-  return values.map((value) => (value > 0 ? value : 0));
-}
-
-function add(a: readonly number[], b: readonly number[]): number[] {
-  return a.map((value, index) => value + (b[index] ?? 0));
-}
-
-function layerNorm(
-  x: readonly number[],
-  gamma: NnTensor,
-  beta: NnTensor,
-): number[] {
-  const size = x.length;
-  let mean = 0;
-  for (const value of x) mean += value;
-  mean /= size;
-  let variance = 0;
-  for (const value of x) {
-    const delta = value - mean;
-    variance += delta * delta;
-  }
-  variance /= size;
-  const inverse = 1 / Math.sqrt(variance + NN_MODEL_LAYER_NORM_EPS);
-  return x.map(
-    (value, index) =>
-      (value - mean) * inverse * (gamma.data[index] ?? 1) + (beta.data[index] ?? 0),
-  );
-}
-
-function softmax(values: readonly number[]): number[] {
-  let max = -Infinity;
-  for (const value of values) if (value > max) max = value;
-  const exps = values.map((value) => Math.exp(value - max));
-  let sum = 0;
-  for (const value of exps) sum += value;
-  return exps.map((value) => value / sum);
-}
-
-function dot(a: readonly number[], b: readonly number[]): number {
-  let sum = 0;
-  const size = Math.min(a.length, b.length);
-  for (let i = 0; i < size; i += 1) sum += a[i]! * b[i]!;
-  return sum;
-}
-
-function embeddingRow(
-  weights: NnModelWeights,
-  name: string,
-  index: number,
-): number[] {
-  const tensor = get(weights, name);
-  const rows = tensor.shape[0]!;
-  const dim = tensor.shape[1]!;
-  const row = Math.max(0, Math.min(rows - 1, Math.floor(index)));
-  const offset = row * dim;
-  return tensor.data.slice(offset, offset + dim);
-}
-
 interface CardVocabulary {
   type: number;
   timing: number;
@@ -341,289 +259,241 @@ export interface NnModel {
   forward(input: NnModelInput): NnModelOutput;
 }
 
-interface AssembledTokens {
-  tokens: number[][];
-  cardCount: number;
+type CompiledWeights = Record<string, Float64Array>;
+
+interface NnScratch {
+  tokenCapacity: number;
+  tokens: Float64Array;
+  norm: Float64Array;
+  norm2: Float64Array;
+  qkv: Float64Array;
+  attention: Float64Array;
+  attentionOut: Float64Array;
+  scores: Float64Array;
+  row: Float64Array;
+  a: Float64Array;
+  b: Float64Array;
+  c: Float64Array;
+  ffnHidden: Float64Array;
+  refMean: Float64Array;
+  refMax: Float64Array;
+  state: Float64Array;
+  stateProjection: Float64Array;
+  actionProjection: Float64Array;
+  actionHidden: Float64Array;
+  actionOut: Float64Array;
+  scoreInput: Float64Array;
+  scoreHidden: Float64Array;
+  deltaHidden: Float64Array;
+  valueHidden: Float64Array;
+  terminalHidden: Float64Array;
+  attended: Float64Array;
+  mean: Float64Array;
+  max: Float64Array;
+  poolInput: Float64Array;
 }
 
-function cardTokenVector(
-  weights: NnModelWeights,
-  token: NnEncodedState['cardTokens'][number],
-): number[] {
-  const vocab = cardVocabulary().get(token.cardIndex) ?? { type: 0, timing: 0, effect: 0 };
-  const staticHidden = relu(
-    linear(weights, 'card_static_fc1', token.static),
-  );
-  const staticOut = linear(weights, 'card_static_fc2', staticHidden);
-  const dynamicHidden = relu(
-    linear(weights, 'card_dynamic_fc1', token.dynamic),
-  );
-  const dynamicOut = linear(weights, 'card_dynamic_fc2', dynamicHidden);
-  const input = [
-    ...embeddingRow(weights, 'card_id_emb.weight', token.cardIndex),
-    ...embeddingRow(weights, 'card_type_emb.weight', vocab.type),
-    ...embeddingRow(weights, 'card_timing_emb.weight', vocab.timing),
-    ...embeddingRow(weights, 'card_effect_emb.weight', vocab.effect),
-    ...staticOut,
-    ...dynamicOut,
-  ];
-  return linear(weights, 'card_merge', input);
+function createScratch(tokenCapacity: number): NnScratch {
+  const tokenDims = tokenCapacity * NN_MODEL_TOKEN_DIM;
+  return {
+    tokenCapacity,
+    tokens: new Float64Array(tokenDims),
+    norm: new Float64Array(tokenDims),
+    norm2: new Float64Array(tokenDims),
+    qkv: new Float64Array(tokenDims * 3),
+    attention: new Float64Array(tokenDims),
+    attentionOut: new Float64Array(tokenDims),
+    scores: new Float64Array(tokenCapacity),
+    row: new Float64Array(256),
+    a: new Float64Array(128),
+    b: new Float64Array(128),
+    c: new Float64Array(128),
+    ffnHidden: new Float64Array(NN_MODEL_FFN_DIM),
+    refMean: new Float64Array(NN_MODEL_TOKEN_DIM),
+    refMax: new Float64Array(NN_MODEL_TOKEN_DIM),
+    state: new Float64Array(NN_MODEL_STATE_DIM),
+    stateProjection: new Float64Array(NN_MODEL_BILINEAR_RANK),
+    actionProjection: new Float64Array(NN_MODEL_BILINEAR_RANK),
+    actionHidden: new Float64Array(NN_MODEL_ACTION_DIM),
+    actionOut: new Float64Array(NN_MODEL_ACTION_DIM),
+    scoreInput: new Float64Array(240),
+    scoreHidden: new Float64Array(128),
+    deltaHidden: new Float64Array(64),
+    valueHidden: new Float64Array(64),
+    terminalHidden: new Float64Array(64),
+    attended: new Float64Array(NN_MODEL_TOKEN_DIM),
+    mean: new Float64Array(NN_MODEL_TOKEN_DIM),
+    max: new Float64Array(NN_MODEL_TOKEN_DIM),
+    poolInput: new Float64Array(192),
+  };
+}
+
+function copyInto(
+  dst: Float64Array,
+  dstOffset: number,
+  src: readonly number[],
+  length: number,
+): void {
+  const count = Math.min(src.length, length);
+  for (let i = 0; i < count; i += 1) dst[dstOffset + i] = src[i]!;
+  for (let i = count; i < length; i += 1) dst[dstOffset + i] = 0;
+}
+
+
+function copyTyped(
+  dst: Float64Array,
+  dstOffset: number,
+  src: Float64Array,
+  srcOffset: number,
+  length: number,
+): void {
+  for (let i = 0; i < length; i += 1) dst[dstOffset + i] = src[srcOffset + i]!;
+}
+
+function reluInPlace(values: Float64Array, offset: number, length: number): void {
+  for (let i = 0; i < length; i += 1) {
+    const value = values[offset + i]!;
+    values[offset + i] = value > 0 ? value : 0;
+  }
+}
+
+function blockLinearWeight(
+  weight: Float64Array,
+  outDim: number,
+  inDim: number,
+): Float64Array {
+  const rows8 = outDim - (outDim % 8);
+  const blocked = new Float64Array(weight.length);
+  let block = 0;
+  for (let row = 0; row < rows8; row += 8) {
+    const base = block * inDim * 8;
+    for (let i = 0; i < inDim; i += 1) {
+      const at = base + i * 8;
+      for (let k = 0; k < 8; k += 1) {
+        blocked[at + k] = weight[(row + k) * inDim + i]!;
+      }
+    }
+    block += 1;
+  }
+  for (let row = rows8; row < outDim; row += 1) {
+    for (let i = 0; i < inDim; i += 1) {
+      blocked[row * inDim + i] = weight[row * inDim + i]!;
+    }
+  }
+  return blocked;
+}
+
+function linearInto(
+  weight: Float64Array,
+  bias: Float64Array | undefined,
+  x: Float64Array,
+  xOffset: number,
+  inDim: number,
+  outDim: number,
+  out: Float64Array,
+  outOffset: number,
+): void {
+  // 权重按 8 行一块、块内按列转置存放：内层每列读 8 个连续 double。
+  const rows8 = outDim - (outDim % 8);
+  for (let row = 0; row < rows8; row += 8) {
+    let s0 = bias === undefined ? 0 : bias[row]!;
+    let s1 = bias === undefined ? 0 : bias[row + 1]!;
+    let s2 = bias === undefined ? 0 : bias[row + 2]!;
+    let s3 = bias === undefined ? 0 : bias[row + 3]!;
+    let s4 = bias === undefined ? 0 : bias[row + 4]!;
+    let s5 = bias === undefined ? 0 : bias[row + 5]!;
+    let s6 = bias === undefined ? 0 : bias[row + 6]!;
+    let s7 = bias === undefined ? 0 : bias[row + 7]!;
+    const blockBase = row * inDim;
+    for (let i = 0; i < inDim; i += 1) {
+      const value = x[xOffset + i]!;
+      const at = blockBase + i * 8;
+      s0 += weight[at]! * value;
+      s1 += weight[at + 1]! * value;
+      s2 += weight[at + 2]! * value;
+      s3 += weight[at + 3]! * value;
+      s4 += weight[at + 4]! * value;
+      s5 += weight[at + 5]! * value;
+      s6 += weight[at + 6]! * value;
+      s7 += weight[at + 7]! * value;
+    }
+    out[outOffset + row] = s0;
+    out[outOffset + row + 1] = s1;
+    out[outOffset + row + 2] = s2;
+    out[outOffset + row + 3] = s3;
+    out[outOffset + row + 4] = s4;
+    out[outOffset + row + 5] = s5;
+    out[outOffset + row + 6] = s6;
+    out[outOffset + row + 7] = s7;
+  }
+  for (let row = rows8; row < outDim; row += 1) {
+    let sum = bias === undefined ? 0 : bias[row]!;
+    const weightOffset = row * inDim;
+    for (let i = 0; i < inDim; i += 1) {
+      sum += weight[weightOffset + i]! * x[xOffset + i]!;
+    }
+    out[outOffset + row] = sum;
+  }
+}
+
+function layerNormInto(
+  x: Float64Array,
+  xOffset: number,
+  size: number,
+  gamma: Float64Array,
+  beta: Float64Array,
+  out: Float64Array,
+  outOffset: number,
+): void {
+  let mean = 0;
+  for (let i = 0; i < size; i += 1) mean += x[xOffset + i]!;
+  mean /= size;
+  let variance = 0;
+  for (let i = 0; i < size; i += 1) {
+    const delta = x[xOffset + i]! - mean;
+    variance += delta * delta;
+  }
+  variance /= size;
+  const inverse = 1 / Math.sqrt(variance + NN_MODEL_LAYER_NORM_EPS);
+  for (let i = 0; i < size; i += 1) {
+    out[outOffset + i] = (x[xOffset + i]! - mean) * inverse * gamma[i]! + beta[i]!;
+  }
+}
+
+function embeddingOffset(rows: number, columns: number, index: number): number {
+  const row = Math.max(0, Math.min(rows - 1, Math.floor(index)));
+  return row * columns;
+}
+
+function copyEmbedding(
+  dst: Float64Array,
+  dstOffset: number,
+  tensor: Float64Array,
+  rows: number,
+  columns: number,
+  index: number,
+): void {
+  const src = embeddingOffset(rows, columns, index);
+  for (let i = 0; i < columns; i += 1) dst[dstOffset + i] = tensor[src + i]!;
 }
 
 function addTypeAndRegion(
-  weights: NnModelWeights,
-  vector: readonly number[],
+  out: Float64Array,
+  outOffset: number,
+  typeEmb: Float64Array,
+  regionEmb: Float64Array,
+  typeRows: number,
+  regionRows: number,
   typeIndex: number,
   regionIndex: number,
-): number[] {
-  const typeEmbedding = embeddingRow(weights, 'token_type_emb.weight', typeIndex);
-  const regionEmbedding = embeddingRow(weights, 'region_emb.weight', regionIndex);
-  return vector.map(
-    (value, index) => value + (typeEmbedding[index] ?? 0) + (regionEmbedding[index] ?? 0),
-  );
-}
-
-function assembleTokens(
-  weights: NnModelWeights,
-  state: NnEncodedState,
-): AssembledTokens {
-  const tokens: number[][] = [];
-  for (const card of state.cardTokens) {
-    const regionIndex = NN_MODEL_CARD_REGIONS.indexOf(card.region);
-    tokens.push(
-      addTypeAndRegion(
-        weights,
-        cardTokenVector(weights, card),
-        0,
-        regionIndex >= 0 ? regionIndex : NN_MODEL_REGION_PADDING,
-      ),
-    );
+  dim: number,
+): void {
+  const typeOffset = embeddingOffset(typeRows, dim, typeIndex);
+  const regionOffset = embeddingOffset(regionRows, dim, regionIndex);
+  for (let d = 0; d < dim; d += 1) {
+    out[outOffset + d] =
+      out[outOffset + d]! + typeEmb[typeOffset + d]! + regionEmb[regionOffset + d]!;
   }
-  const cardCount = tokens.length;
-
-  for (const player of state.playerTokens) {
-    const hidden = relu(linear(weights, 'player_fc1', player.features));
-    const vector = linear(weights, 'player_fc2', hidden);
-    tokens.push(addTypeAndRegion(weights, vector, 1, NN_MODEL_REGION_PADDING));
-  }
-
-  {
-    const hidden = relu(linear(weights, 'global_fc1', state.globalFeatures));
-    const vector = linear(weights, 'global_fc2', hidden);
-    tokens.push(addTypeAndRegion(weights, vector, 2, NN_MODEL_REGION_PADDING));
-  }
-
-  for (const die of state.diceTokens) {
-    const hidden = relu(linear(weights, 'dice_fc1', die.features));
-    const vector = linear(weights, 'dice_fc2', hidden);
-    tokens.push(addTypeAndRegion(weights, vector, 3, NN_MODEL_REGION_PADDING));
-  }
-
-  for (const history of state.historyTokens) {
-    const hidden = relu(linear(weights, 'history_fc1', history.features));
-    const vector = linear(weights, 'history_fc2', hidden);
-    tokens.push(addTypeAndRegion(weights, vector, 4, NN_MODEL_REGION_PADDING));
-  }
-
-  {
-    const vector = linear(weights, 'choice_fc', state.choiceContext);
-    tokens.push(addTypeAndRegion(weights, vector, 5, NN_MODEL_REGION_PADDING));
-  }
-
-  return { tokens, cardCount };
-}
-
-function attentionBlock(
-  weights: NnModelWeights,
-  prefix: string,
-  normalized: readonly number[][],
-): number[][] {
-  const q = normalized.map((vector) => linear(weights, `${prefix}.attn.q`, vector));
-  const k = normalized.map((vector) => linear(weights, `${prefix}.attn.k`, vector));
-  const v = normalized.map((vector) => linear(weights, `${prefix}.attn.v`, vector));
-  const count = normalized.length;
-  const headOutputs: number[][] = [];
-  const scale = 1 / Math.sqrt(NN_MODEL_HEAD_DIM);
-
-  for (let index = 0; index < count; index += 1) {
-    const query = q[index]!;
-    const concatenated = new Array<number>(NN_MODEL_TOKEN_DIM).fill(0);
-    for (let head = 0; head < NN_MODEL_HEADS; head += 1) {
-      const offset = head * NN_MODEL_HEAD_DIM;
-      const scores = new Array<number>(count).fill(0);
-      for (let other = 0; other < count; other += 1) {
-        const key = k[other]!;
-        let sum = 0;
-        for (let d = 0; d < NN_MODEL_HEAD_DIM; d += 1) {
-          sum += (query[offset + d] ?? 0) * (key[offset + d] ?? 0);
-        }
-        scores[other] = sum * scale;
-      }
-      const weightsSoftmax = softmax(scores);
-      for (let other = 0; other < count; other += 1) {
-        const weight = weightsSoftmax[other]!;
-        const value = v[other]!;
-        for (let d = 0; d < NN_MODEL_HEAD_DIM; d += 1) {
-          concatenated[offset + d] =
-            (concatenated[offset + d] ?? 0) + weight * (value[offset + d] ?? 0);
-        }
-      }
-    }
-    headOutputs.push(concatenated);
-  }
-
-  const projected = headOutputs.map((vector) =>
-    linear(weights, `${prefix}.attn.o`, vector),
-  );
-  return projected;
-}
-
-function transformerForward(
-  weights: NnModelWeights,
-  inputTokens: readonly number[][],
-  context: NnModelContext,
-): number[][] {
-  let tokens = inputTokens.map((vector) => [...vector]);
-  const combo =
-    Math.max(0, Math.min(3, Math.floor(context.seasonIndex))) * 4 +
-    Math.max(0, Math.min(3, Math.floor(context.phaseIndex)));
-
-  for (let layer = 0; layer < NN_MODEL_LAYERS; layer += 1) {
-    const prefix = `layers.${layer}`;
-    const ln1Weight = get(weights, `${prefix}.ln1.weight`);
-    const ln1Bias = get(weights, `${prefix}.ln1.bias`);
-    const ln2Weight = get(weights, `${prefix}.ln2.weight`);
-    const ln2Bias = get(weights, `${prefix}.ln2.bias`);
-
-    const normalized1 = tokens.map((vector) =>
-      layerNorm(vector, ln1Weight, ln1Bias),
-    );
-    const attended = attentionBlock(weights, prefix, normalized1);
-    tokens = tokens.map((vector, index) => add(vector, attended[index] ?? []));
-
-    const normalized2 = tokens.map((vector) =>
-      layerNorm(vector, ln2Weight, ln2Bias),
-    );
-    tokens = tokens.map((vector, index) => {
-      const normalized = normalized2[index]!;
-      const hidden = relu(linear(weights, `${prefix}.ffn.fc1`, normalized));
-      const output = linear(weights, `${prefix}.ffn.fc2`, hidden);
-      return add(vector, output);
-    });
-
-    const film = get(weights, `${prefix}.film`);
-    const offset = combo * 128;
-    tokens = tokens.map((vector) =>
-      vector.map((value, dim) => {
-        const gamma = film.data[offset + dim] ?? 0;
-        const beta = film.data[offset + 64 + dim] ?? 0;
-        return value * (1 + gamma) + beta;
-      }),
-    );
-  }
-
-  return tokens;
-}
-
-function poolState(
-  weights: NnModelWeights,
-  tokens: readonly number[][],
-  cardCount: number,
-): number[] {
-  const query = get(weights, 'pool.query').data;
-  const scale = 1 / Math.sqrt(NN_MODEL_TOKEN_DIM);
-  const scores = tokens.map((vector) => dot(vector, query) * scale);
-  const attention = softmax(scores);
-  const attended = new Array<number>(NN_MODEL_TOKEN_DIM).fill(0);
-  for (let index = 0; index < tokens.length; index += 1) {
-    const weight = attention[index]!;
-    const vector = tokens[index]!;
-    for (let dim = 0; dim < NN_MODEL_TOKEN_DIM; dim += 1) {
-      attended[dim] = (attended[dim] ?? 0) + weight * (vector[dim] ?? 0);
-    }
-  }
-
-  const mean = new Array<number>(NN_MODEL_TOKEN_DIM).fill(0);
-  const max = new Array<number>(NN_MODEL_TOKEN_DIM).fill(-Infinity);
-  if (cardCount > 0) {
-    for (let index = 0; index < cardCount; index += 1) {
-      const vector = tokens[index]!;
-      for (let dim = 0; dim < NN_MODEL_TOKEN_DIM; dim += 1) {
-        const value = vector[dim] ?? 0;
-        mean[dim] = (mean[dim] ?? 0) + value;
-        if (value > (max[dim] ?? -Infinity)) max[dim] = value;
-      }
-    }
-    for (let dim = 0; dim < NN_MODEL_TOKEN_DIM; dim += 1) {
-      mean[dim] = (mean[dim] ?? 0) / cardCount;
-    }
-  } else {
-    max.fill(0);
-  }
-
-  const input = [...attended, ...mean, ...max];
-  return linear(weights, 'pool.proj', input);
-}
-
-function cardReferenceFeatures(
-  tokens: readonly number[][],
-  cardCount: number,
-  cardRefs: readonly number[],
-): number[] {
-  const references: number[][] = [];
-  for (const ref of cardRefs) {
-    if (!Number.isInteger(ref) || ref < 0 || ref >= cardCount) continue;
-    references.push(tokens[ref]!);
-  }
-  const mean = new Array<number>(NN_MODEL_TOKEN_DIM).fill(0);
-  const max = new Array<number>(NN_MODEL_TOKEN_DIM).fill(-Infinity);
-  if (references.length === 0) {
-    max.fill(0);
-  } else {
-    for (const vector of references) {
-      for (let dim = 0; dim < NN_MODEL_TOKEN_DIM; dim += 1) {
-        const value = vector[dim] ?? 0;
-        mean[dim] = (mean[dim] ?? 0) + value;
-        if (value > (max[dim] ?? -Infinity)) max[dim] = value;
-      }
-    }
-    for (let dim = 0; dim < NN_MODEL_TOKEN_DIM; dim += 1) {
-      mean[dim] = (mean[dim] ?? 0) / references.length;
-    }
-  }
-  return [...mean, ...max];
-}
-
-function actionEmbedding(
-  weights: NnModelWeights,
-  action: NnEncodedAction,
-  stateTokens: readonly number[][],
-  cardCount: number,
-): number[] {
-  const typeEmbedding = embeddingRow(
-    weights,
-    'action_type_emb.weight',
-    action.typeIndex,
-  );
-  const referenceFeatures = cardReferenceFeatures(
-    stateTokens,
-    cardCount,
-    action.cardRefs,
-  );
-  const params = new Array<number>(24)
-    .fill(0)
-    .map((_, index) => action.params[index] ?? 0);
-  const phi = new Array<number>(16)
-    .fill(0)
-    .map((_, index) => action.phi[index] ?? 0);
-  const input = [
-    ...typeEmbedding,
-    ...referenceFeatures,
-    ...params,
-    ...phi,
-  ];
-  const hidden = relu(linear(weights, 'action_fc1', input));
-  return linear(weights, 'action_fc2', hidden);
 }
 
 /**
@@ -633,66 +503,513 @@ export function createNnModel(weights: NnModelWeights): NnModel {
   assertWeights(weights);
   const spec = nnModelParamSpec();
   const parameterCount = nnModelParameterCount(spec);
+  const linearNames = new Set<string>();
+  for (const entry of spec) {
+    if (entry.shape.length !== 2 || !entry.name.endsWith('.weight')) continue;
+    const base = entry.name.slice(0, -'.weight'.length);
+    if (
+      weights[`${base}.bias`] !== undefined ||
+      base === 'score_ws' ||
+      base === 'score_wa'
+    ) {
+      linearNames.add(entry.name);
+    }
+  }
+  const W: CompiledWeights = {};
+  for (const entry of spec) {
+    const data = Float64Array.from(weights[entry.name]!.data);
+    W[entry.name] = linearNames.has(entry.name)
+      ? blockLinearWeight(data, entry.shape[0]!, entry.shape[1]!)
+      : data;
+  }
+  const table = nnCardTable();
+  const cardIdRows = table.cards.length + 1;
+  const cardTypeRows = NN_CARD_TYPES.length + 1;
+  const cardTimingRows = NN_CARD_TRIGGERS.length + 1;
+  const cardEffectRows = table.vocab.effectKeys.length + 1;
+  const actionRows = NN_ACTION_TYPES.length + 1;
+  const tokenTypeRows = NN_MODEL_TOKEN_TYPES.length;
+  const regionRows = NN_MODEL_REGION_ROWS;
+  const vocabulary = cardVocabulary();
+
+  const fusedAttn: Array<{ weight: Float64Array; bias: Float64Array }> = [];
+  for (let layer = 0; layer < NN_MODEL_LAYERS; layer += 1) {
+    const prefix = `layers.${layer}`;
+    const qW = Float64Array.from(weights[`${prefix}.attn.q.weight`]!.data);
+    const qB = W[`${prefix}.attn.q.bias`]!;
+    const kW = Float64Array.from(weights[`${prefix}.attn.k.weight`]!.data);
+    const kB = W[`${prefix}.attn.k.bias`]!;
+    const vW = Float64Array.from(weights[`${prefix}.attn.v.weight`]!.data);
+    const vB = W[`${prefix}.attn.v.bias`]!;
+    const TD = NN_MODEL_TOKEN_DIM;
+    const weight = new Float64Array(TD * TD * 3);
+    weight.set(qW, 0);
+    weight.set(kW, TD * TD);
+    weight.set(vW, TD * TD * 2);
+    const bias = new Float64Array(TD * 3);
+    bias.set(qB, 0);
+    bias.set(kB, TD);
+    bias.set(vB, TD * 2);
+    fusedAttn.push({
+      weight: blockLinearWeight(weight, TD * 3, TD),
+      bias,
+    });
+  }
+
+  let scratch: NnScratch | null = null;
+  const ensureScratch = (tokenCount: number): NnScratch => {
+    if (scratch === null || scratch.tokenCapacity < tokenCount) {
+      scratch = createScratch(Math.max(16, tokenCount));
+    }
+    return scratch;
+  };
 
   return {
-    cardPoolHash: nnCardTable().cardPoolHash,
+    cardPoolHash: table.cardPoolHash,
     parameterCount,
     forward(input: NnModelInput): NnModelOutput {
-      const context = input.context ?? nnModelContextFromState(input.state);
-      const assembled = assembleTokens(weights, input.state);
-      const stateTokens = transformerForward(weights, assembled.tokens, context);
-      const state = poolState(weights, stateTokens, assembled.cardCount);
+      const D = NN_MODEL_TOKEN_DIM;
+      const HEAD_DIM = NN_MODEL_HEAD_DIM;
+      const state = input.state;
+      const cardCount = state.cardTokens.length;
+      const tokenCount =
+        cardCount +
+        state.playerTokens.length +
+        1 +
+        state.diceTokens.length +
+        state.historyTokens.length +
+        1;
+      const sc = ensureScratch(tokenCount);
+      const tokens = sc.tokens;
 
-      const valueHidden = relu(linear(weights, 'value.fc1', state));
-      const value = linear(weights, 'value.fc2', valueHidden)[0] ?? 0;
+      let slot = 0;
+      const cardIdEmb = W['card_id_emb.weight']!;
+      const cardTypeEmb = W['card_type_emb.weight']!;
+      const cardTimingEmb = W['card_timing_emb.weight']!;
+      const cardEffectEmb = W['card_effect_emb.weight']!;
+      const cardStatic1W = W['card_static_fc1.weight']!;
+      const cardStatic1B = W['card_static_fc1.bias']!;
+      const cardStatic2W = W['card_static_fc2.weight']!;
+      const cardStatic2B = W['card_static_fc2.bias']!;
+      const cardDynamic1W = W['card_dynamic_fc1.weight']!;
+      const cardDynamic1B = W['card_dynamic_fc1.bias']!;
+      const cardDynamic2W = W['card_dynamic_fc2.weight']!;
+      const cardDynamic2B = W['card_dynamic_fc2.bias']!;
+      const cardMergeW = W['card_merge.weight']!;
+      const cardMergeB = W['card_merge.bias']!;
+      const tokenTypeEmb = W['token_type_emb.weight']!;
+      const regionEmb = W['region_emb.weight']!;
 
-      const terminalHidden = relu(linear(weights, 'aux_score_fc1', state));
-      const terminalScoreParts = linear(weights, 'aux_score_fc2', terminalHidden);
+      for (const card of state.cardTokens) {
+        const vocab = vocabulary.get(card.cardIndex) ?? { type: 0, timing: 0, effect: 0 };
+        copyInto(sc.row, 0, card.static, NN_CARD_STATIC_DIMENSIONS);
+        linearInto(cardStatic1W, cardStatic1B, sc.row, 0, 20, 32, sc.a, 0);
+        reluInPlace(sc.a, 0, 32);
+        linearInto(cardStatic2W, cardStatic2B, sc.a, 0, 32, 32, sc.b, 0);
+        copyInto(sc.row, 0, card.dynamic, NN_CARD_DYNAMIC_DIMENSIONS);
+        linearInto(cardDynamic1W, cardDynamic1B, sc.row, 0, 16, 32, sc.a, 0);
+        reluInPlace(sc.a, 0, 32);
+        linearInto(cardDynamic2W, cardDynamic2B, sc.a, 0, 32, 32, sc.c, 0);
+        copyEmbedding(sc.row, 0, cardIdEmb, cardIdRows, 24, card.cardIndex);
+        copyEmbedding(sc.row, 24, cardTypeEmb, cardTypeRows, 8, vocab.type);
+        copyEmbedding(sc.row, 32, cardTimingEmb, cardTimingRows, 8, vocab.timing);
+        copyEmbedding(sc.row, 40, cardEffectEmb, cardEffectRows, 16, vocab.effect);
+        for (let i = 0; i < 32; i += 1) {
+          sc.row[56 + i] = sc.b[i]!;
+          sc.row[88 + i] = sc.c[i]!;
+        }
+        linearInto(cardMergeW, cardMergeB, sc.row, 0, 120, D, sc.c, 0);
+        const regionIndex = NN_MODEL_CARD_REGIONS.indexOf(card.region);
+        addTypeAndRegion(
+          sc.c,
+          0,
+          tokenTypeEmb,
+          regionEmb,
+          tokenTypeRows,
+          regionRows,
+          0,
+          regionIndex >= 0 ? regionIndex : NN_MODEL_REGION_PADDING,
+          D,
+        );
+        copyTyped(tokens, slot * D, sc.c, 0, D);
+        slot += 1;
+      }
+
+      const player1W = W['player_fc1.weight']!;
+      const player1B = W['player_fc1.bias']!;
+      const player2W = W['player_fc2.weight']!;
+      const player2B = W['player_fc2.bias']!;
+      for (const player of state.playerTokens) {
+        copyInto(sc.row, 0, player.features, 16);
+        linearInto(player1W, player1B, sc.row, 0, 16, D, sc.a, 0);
+        reluInPlace(sc.a, 0, D);
+        linearInto(player2W, player2B, sc.a, 0, D, D, sc.b, 0);
+        addTypeAndRegion(
+          sc.b,
+          0,
+          tokenTypeEmb,
+          regionEmb,
+          tokenTypeRows,
+          regionRows,
+          1,
+          NN_MODEL_REGION_PADDING,
+          D,
+        );
+        copyTyped(tokens, slot * D, sc.b, 0, D);
+        slot += 1;
+      }
+
+      {
+        copyInto(sc.row, 0, state.globalFeatures, D);
+        linearInto(W['global_fc1.weight']!, W['global_fc1.bias']!, sc.row, 0, D, D, sc.a, 0);
+        reluInPlace(sc.a, 0, D);
+        linearInto(W['global_fc2.weight']!, W['global_fc2.bias']!, sc.a, 0, D, D, sc.b, 0);
+        addTypeAndRegion(
+          sc.b,
+          0,
+          tokenTypeEmb,
+          regionEmb,
+          tokenTypeRows,
+          regionRows,
+          2,
+          NN_MODEL_REGION_PADDING,
+          D,
+        );
+        copyTyped(tokens, slot * D, sc.b, 0, D);
+        slot += 1;
+      }
+
+      const dice1W = W['dice_fc1.weight']!;
+      const dice1B = W['dice_fc1.bias']!;
+      const dice2W = W['dice_fc2.weight']!;
+      const dice2B = W['dice_fc2.bias']!;
+      for (const die of state.diceTokens) {
+        copyInto(sc.row, 0, die.features, 12);
+        linearInto(dice1W, dice1B, sc.row, 0, 12, 32, sc.a, 0);
+        reluInPlace(sc.a, 0, 32);
+        linearInto(dice2W, dice2B, sc.a, 0, 32, D, sc.b, 0);
+        addTypeAndRegion(
+          sc.b,
+          0,
+          tokenTypeEmb,
+          regionEmb,
+          tokenTypeRows,
+          regionRows,
+          3,
+          NN_MODEL_REGION_PADDING,
+          D,
+        );
+        copyTyped(tokens, slot * D, sc.b, 0, D);
+        slot += 1;
+      }
+
+      const history1W = W['history_fc1.weight']!;
+      const history1B = W['history_fc1.bias']!;
+      const history2W = W['history_fc2.weight']!;
+      const history2B = W['history_fc2.bias']!;
+      for (const history of state.historyTokens) {
+        copyInto(sc.row, 0, history.features, 16);
+        linearInto(history1W, history1B, sc.row, 0, 16, 32, sc.a, 0);
+        reluInPlace(sc.a, 0, 32);
+        linearInto(history2W, history2B, sc.a, 0, 32, D, sc.b, 0);
+        addTypeAndRegion(
+          sc.b,
+          0,
+          tokenTypeEmb,
+          regionEmb,
+          tokenTypeRows,
+          regionRows,
+          4,
+          NN_MODEL_REGION_PADDING,
+          D,
+        );
+        copyTyped(tokens, slot * D, sc.b, 0, D);
+        slot += 1;
+      }
+
+      {
+        copyInto(sc.row, 0, state.choiceContext, 16);
+        linearInto(W['choice_fc.weight']!, W['choice_fc.bias']!, sc.row, 0, 16, D, sc.b, 0);
+        addTypeAndRegion(
+          sc.b,
+          0,
+          tokenTypeEmb,
+          regionEmb,
+          tokenTypeRows,
+          regionRows,
+          5,
+          NN_MODEL_REGION_PADDING,
+          D,
+        );
+        copyTyped(tokens, slot * D, sc.b, 0, D);
+        slot += 1;
+      }
+
+      const context = input.context ?? nnModelContextFromState(state);
+      const scale = 1 / Math.sqrt(HEAD_DIM);
+      const combo =
+        Math.max(0, Math.min(3, Math.floor(context.seasonIndex))) * 4 +
+        Math.max(0, Math.min(3, Math.floor(context.phaseIndex)));
+
+      for (let layer = 0; layer < NN_MODEL_LAYERS; layer += 1) {
+        const prefix = `layers.${layer}`;
+        const ln1W = W[`${prefix}.ln1.weight`]!;
+        const ln1B = W[`${prefix}.ln1.bias`]!;
+        const ln2W = W[`${prefix}.ln2.weight`]!;
+        const ln2B = W[`${prefix}.ln2.bias`]!;
+        for (let t = 0; t < tokenCount; t += 1) {
+          layerNormInto(tokens, t * D, D, ln1W, ln1B, sc.norm, t * D);
+        }
+        const fused = fusedAttn[layer]!;
+        for (let t = 0; t < tokenCount; t += 1) {
+          linearInto(fused.weight, fused.bias, sc.norm, t * D, D, D * 3, sc.qkv, t * D * 3);
+        }
+        for (let query = 0; query < tokenCount; query += 1) {
+          const queryBase = query * D * 3;
+          const rowOffset = query * D;
+          for (let head = 0; head < NN_MODEL_HEADS; head += 1) {
+            const headOffset = head * HEAD_DIM;
+            const queryOffset = queryBase + headOffset;
+            let max = -Infinity;
+            for (let other = 0; other < tokenCount; other += 1) {
+              const keyOffset = other * D * 3 + D + headOffset;
+              let sum = 0;
+              for (let d = 0; d < HEAD_DIM; d += 1) {
+                sum += sc.qkv[queryOffset + d]! * sc.qkv[keyOffset + d]!;
+              }
+              const score = sum * scale;
+              sc.scores[other] = score;
+              if (score > max) max = score;
+            }
+            let total = 0;
+            for (let other = 0; other < tokenCount; other += 1) {
+              const value = Math.exp(sc.scores[other]! - max);
+              sc.scores[other] = value;
+              total += value;
+            }
+            for (let other = 0; other < tokenCount; other += 1) {
+              sc.scores[other] = sc.scores[other]! / total;
+            }
+            for (let d = 0; d < HEAD_DIM; d += 1) {
+              let sum = 0;
+              for (let other = 0; other < tokenCount; other += 1) {
+                const valueOffset = other * D * 3 + 2 * D + headOffset;
+                sum += sc.scores[other]! * sc.qkv[valueOffset + d]!;
+              }
+              sc.attention[rowOffset + headOffset + d] = sum;
+            }
+          }
+        }
+        const oW = W[`${prefix}.attn.o.weight`]!;
+        const oB = W[`${prefix}.attn.o.bias`]!;
+        for (let t = 0; t < tokenCount; t += 1) {
+          linearInto(oW, oB, sc.attention, t * D, D, D, sc.attentionOut, t * D);
+        }
+        for (let i = 0; i < tokenCount * D; i += 1) {
+          tokens[i] = tokens[i]! + sc.attentionOut[i]!;
+        }
+        for (let t = 0; t < tokenCount; t += 1) {
+          layerNormInto(tokens, t * D, D, ln2W, ln2B, sc.norm2, t * D);
+        }
+        const f1W = W[`${prefix}.ffn.fc1.weight`]!;
+        const f1B = W[`${prefix}.ffn.fc1.bias`]!;
+        const f2W = W[`${prefix}.ffn.fc2.weight`]!;
+        const f2B = W[`${prefix}.ffn.fc2.bias`]!;
+        for (let t = 0; t < tokenCount; t += 1) {
+          linearInto(f1W, f1B, sc.norm2, t * D, D, NN_MODEL_FFN_DIM, sc.ffnHidden, 0);
+          reluInPlace(sc.ffnHidden, 0, NN_MODEL_FFN_DIM);
+          linearInto(f2W, f2B, sc.ffnHidden, 0, NN_MODEL_FFN_DIM, D, sc.b, 0);
+          const rowOffset = t * D;
+          for (let d = 0; d < D; d += 1) {
+            tokens[rowOffset + d] = tokens[rowOffset + d]! + sc.b[d]!;
+          }
+        }
+        const film = W[`${prefix}.film`]!;
+        const filmOffset = combo * 128;
+        for (let t = 0; t < tokenCount; t += 1) {
+          const rowOffset = t * D;
+          for (let d = 0; d < D; d += 1) {
+            tokens[rowOffset + d] =
+              tokens[rowOffset + d]! * (1 + film[filmOffset + d]!) + film[filmOffset + D + d]!;
+          }
+        }
+      }
+
+      const queryW = W['pool.query']!;
+      const poolScale = 1 / Math.sqrt(D);
+      for (let t = 0; t < tokenCount; t += 1) {
+        const rowOffset = t * D;
+        let sum = 0;
+        for (let d = 0; d < D; d += 1) sum += tokens[rowOffset + d]! * queryW[d]!;
+        sc.scores[t] = sum * poolScale;
+      }
+      let poolMax = -Infinity;
+      for (let t = 0; t < tokenCount; t += 1) {
+        if (sc.scores[t]! > poolMax) poolMax = sc.scores[t]!;
+      }
+      let poolTotal = 0;
+      for (let t = 0; t < tokenCount; t += 1) {
+        const value = Math.exp(sc.scores[t]! - poolMax);
+        sc.scores[t] = value;
+        poolTotal += value;
+      }
+      sc.attended.fill(0);
+      for (let t = 0; t < tokenCount; t += 1) {
+        const weight = sc.scores[t]! / poolTotal;
+        const rowOffset = t * D;
+        for (let d = 0; d < D; d += 1) {
+          sc.attended[d] = sc.attended[d]! + weight * tokens[rowOffset + d]!;
+        }
+      }
+      sc.mean.fill(0);
+      sc.max.fill(-Infinity);
+      if (cardCount > 0) {
+        for (let t = 0; t < cardCount; t += 1) {
+          const rowOffset = t * D;
+          for (let d = 0; d < D; d += 1) {
+            const value = tokens[rowOffset + d]!;
+            sc.mean[d] = sc.mean[d]! + value;
+            if (value > sc.max[d]!) sc.max[d] = value;
+          }
+        }
+        for (let d = 0; d < D; d += 1) sc.mean[d] = sc.mean[d]! / cardCount;
+      } else {
+        sc.max.fill(0);
+      }
+      sc.poolInput.set(sc.attended, 0);
+      sc.poolInput.set(sc.mean, 64);
+      sc.poolInput.set(sc.max, 128);
+      linearInto(W['pool.proj.weight']!, W['pool.proj.bias']!, sc.poolInput, 0, 192, 128, sc.state, 0);
+
+      linearInto(W['value.fc1.weight']!, W['value.fc1.bias']!, sc.state, 0, 128, 64, sc.valueHidden, 0);
+      reluInPlace(sc.valueHidden, 0, 64);
+      linearInto(W['value.fc2.weight']!, W['value.fc2.bias']!, sc.valueHidden, 0, 64, 1, sc.b, 0);
+      const value = sc.b[0]!;
+
+      linearInto(
+        W['aux_score_fc1.weight']!,
+        W['aux_score_fc1.bias']!,
+        sc.state,
+        0,
+        128,
+        64,
+        sc.terminalHidden,
+        0,
+      );
+      reluInPlace(sc.terminalHidden, 0, 64);
+      linearInto(
+        W['aux_score_fc2.weight']!,
+        W['aux_score_fc2.bias']!,
+        sc.terminalHidden,
+        0,
+        64,
+        5,
+        sc.b,
+        0,
+      );
+      const terminalScoreParts = [sc.b[0]!, sc.b[1]!, sc.b[2]!, sc.b[3]!, sc.b[4]!];
+
+      const actionFc1W = W['action_fc1.weight']!;
+      const actionFc1B = W['action_fc1.bias']!;
+      const actionFc2W = W['action_fc2.weight']!;
+      const actionFc2B = W['action_fc2.bias']!;
+      const scoreWsW = W['score_ws.weight']!;
+      const scoreWaW = W['score_wa.weight']!;
+      const scoreMlp1W = W['score_mlp_fc1.weight']!;
+      const scoreMlp1B = W['score_mlp_fc1.bias']!;
+      const scoreMlp2W = W['score_mlp_fc2.weight']!;
+      const scoreMlp2B = W['score_mlp_fc2.bias']!;
+      const delta1W = W['aux_delta_fc1.weight']!;
+      const delta1B = W['aux_delta_fc1.bias']!;
+      const delta2W = W['aux_delta_fc2.weight']!;
+      const delta2B = W['aux_delta_fc2.bias']!;
+      const actionTypeEmb = W['action_type_emb.weight']!;
+      const typeBias = W['score_type_bias']!;
+      const interactionScale = 1 / Math.sqrt(NN_MODEL_BILINEAR_RANK);
+      linearInto(
+        scoreWsW,
+        undefined,
+        sc.state,
+        0,
+        128,
+        NN_MODEL_BILINEAR_RANK,
+        sc.stateProjection,
+        0,
+      );
 
       const actionEmbeddings: number[][] = [];
       const scores: number[] = [];
       const deltas: number[][] = [];
-      const typeBias = get(weights, 'score_type_bias').data;
 
       for (const action of input.actions) {
-        const hAction = actionEmbedding(
-          weights,
-          action,
-          stateTokens,
-          assembled.cardCount,
+        copyEmbedding(sc.row, 0, actionTypeEmb, actionRows, 16, action.typeIndex);
+        sc.refMean.fill(0);
+        sc.refMax.fill(-Infinity);
+        let referenceCount = 0;
+        for (const ref of action.cardRefs) {
+          if (!Number.isInteger(ref) || ref < 0 || ref >= cardCount) continue;
+          referenceCount += 1;
+          const rowOffset = ref * D;
+          for (let d = 0; d < D; d += 1) {
+            const value = tokens[rowOffset + d]!;
+            sc.refMean[d] = sc.refMean[d]! + value;
+            if (value > sc.refMax[d]!) sc.refMax[d] = value;
+          }
+        }
+        if (referenceCount === 0) {
+          sc.refMax.fill(0);
+        } else {
+          for (let d = 0; d < D; d += 1) sc.refMean[d] = sc.refMean[d]! / referenceCount;
+        }
+        sc.row.set(sc.refMean, 16);
+        sc.row.set(sc.refMax, 80);
+        for (let i = 0; i < 24; i += 1) sc.row[144 + i] = action.params[i] ?? 0;
+        for (let i = 0; i < 16; i += 1) sc.row[168 + i] = action.phi[i] ?? 0;
+        linearInto(actionFc1W, actionFc1B, sc.row, 0, 184, NN_MODEL_ACTION_DIM, sc.actionHidden, 0);
+        reluInPlace(sc.actionHidden, 0, NN_MODEL_ACTION_DIM);
+        linearInto(
+          actionFc2W,
+          actionFc2B,
+          sc.actionHidden,
+          0,
+          NN_MODEL_ACTION_DIM,
+          NN_MODEL_ACTION_DIM,
+          sc.actionOut,
+          0,
         );
-        actionEmbeddings.push(hAction);
-
-        const stateProjection = linear(weights, 'score_ws', state);
-        const actionProjection = linear(weights, 'score_wa', hAction);
+        actionEmbeddings.push(Array.from(sc.actionOut));
+        linearInto(
+          scoreWaW,
+          undefined,
+          sc.actionOut,
+          0,
+          NN_MODEL_ACTION_DIM,
+          NN_MODEL_BILINEAR_RANK,
+          sc.actionProjection,
+          0,
+        );
         let interaction = 0;
         for (let rank = 0; rank < NN_MODEL_BILINEAR_RANK; rank += 1) {
-          interaction +=
-            (stateProjection[rank] ?? 0) * (actionProjection[rank] ?? 0);
+          interaction += sc.stateProjection[rank]! * sc.actionProjection[rank]!;
         }
-        interaction /= Math.sqrt(NN_MODEL_BILINEAR_RANK);
-
-        const scoringInput = [
-          ...state,
-          ...hAction,
-          ...new Array<number>(16)
-            .fill(0)
-            .map((_, index) => action.phi[index] ?? 0),
-        ];
-        const scoreHidden = relu(linear(weights, 'score_mlp_fc1', scoringInput));
-        const mlpScore = linear(weights, 'score_mlp_fc2', scoreHidden)[0] ?? 0;
-        const typeIndex = Math.max(
-          0,
-          Math.min((typeBias.length ?? 1) - 1, Math.floor(action.typeIndex)),
-        );
-        scores.push((typeBias[typeIndex] ?? 0) + interaction + mlpScore);
-
-        const deltaHidden = relu(linear(weights, 'aux_delta_fc1', scoringInput));
-        deltas.push(linear(weights, 'aux_delta_fc2', deltaHidden));
+        interaction *= interactionScale;
+        sc.scoreInput.set(sc.state, 0);
+        sc.scoreInput.set(sc.actionOut, 128);
+        for (let i = 0; i < 16; i += 1) sc.scoreInput[224 + i] = action.phi[i] ?? 0;
+        linearInto(scoreMlp1W, scoreMlp1B, sc.scoreInput, 0, 240, 128, sc.scoreHidden, 0);
+        reluInPlace(sc.scoreHidden, 0, 128);
+        linearInto(scoreMlp2W, scoreMlp2B, sc.scoreHidden, 0, 128, 1, sc.b, 0);
+        const mlpScore = sc.b[0]!;
+        const typeIndex = Math.max(0, Math.min(typeBias.length - 1, Math.floor(action.typeIndex)));
+        scores.push(typeBias[typeIndex]! + interaction + mlpScore);
+        linearInto(delta1W, delta1B, sc.scoreInput, 0, 240, 64, sc.deltaHidden, 0);
+        reluInPlace(sc.deltaHidden, 0, 64);
+        linearInto(delta2W, delta2B, sc.deltaHidden, 0, 64, 8, sc.b, 0);
+        deltas.push(Array.from(sc.b.subarray(0, 8)));
       }
 
       return {
-        state,
+        state: Array.from(sc.state),
         value,
         scores,
         actionEmbeddings,
