@@ -5,6 +5,7 @@
  *   pnpm bc:eval -- --split val --policy heuristic-v1
  *   pnpm bc:eval -- --split val --policy heuristic-v3 --genome data/evolve-v3/champion.json
  *   pnpm bc:eval -- --split val --policy random
+ *   pnpm bc:eval -- --split val --policy nn --weights data/nn/bc-model.json
  *
  * Reads `data/bc/human-samples.jsonl.gz` (or `--input <path>`), scores every
  * decision with the chosen policy, and reports top-1 agreement with the human
@@ -22,8 +23,10 @@ import { HeuristicPolicyV3 } from '../src/policy/heuristic-v3.js';
 import { RandomLegalPolicy } from '../src/policy/random.js';
 import type { GenomeV3Params } from '../src/policy/schema3.js';
 import type { SeasonsPolicy } from '../src/policy/types.js';
+import { parseNnModelFile } from '../src/nn/model.js';
+import { createNnPolicyFromFile } from '../src/nn/policy.js';
 
-const POLICY_NAMES = ['heuristic-v1', 'heuristic-v3', 'random', 'greedy'] as const;
+const POLICY_NAMES = ['heuristic-v1', 'heuristic-v3', 'random', 'greedy', 'nn'] as const;
 type PolicyName = (typeof POLICY_NAMES)[number];
 
 function arg(name: string, fallback?: string): string | undefined {
@@ -47,7 +50,11 @@ async function loadGenome(path: string): Promise<GenomeV3Params> {
   return raw.params;
 }
 
-async function createPolicy(name: PolicyName, genomePath: string): Promise<SeasonsPolicy> {
+async function createPolicy(
+  name: PolicyName,
+  genomePath: string,
+  weightsPath: string,
+): Promise<SeasonsPolicy> {
   switch (name) {
     case 'heuristic-v1':
       return new HeuristicPolicy();
@@ -57,6 +64,10 @@ async function createPolicy(name: PolicyName, genomePath: string): Promise<Seaso
       return new RandomLegalPolicy();
     case 'greedy':
       return new GreedyPolicy();
+    case 'nn': {
+      const raw = JSON.parse(await readFile(weightsPath, 'utf8')) as unknown;
+      return createNnPolicyFromFile(parseNnModelFile(raw));
+    }
   }
 }
 
@@ -69,6 +80,7 @@ async function main(): Promise<void> {
   const split = parseSplit(arg('split', 'val'));
   const seedPrefix = arg('seed', 'bc-eval')!;
   const genomePath = resolve(arg('genome', 'data/evolve-v3/champion.json')!);
+  const weightsPath = resolve(arg('weights', 'data/nn/bc-model.json')!);
   const limitArg = arg('limit');
   const limit = limitArg === undefined ? Infinity : Number(limitArg);
   if (limitArg !== undefined && (!Number.isFinite(limit) || limit <= 0)) {
@@ -76,7 +88,7 @@ async function main(): Promise<void> {
   }
   const out = arg('out');
 
-  const policy = await createPolicy(policyName, genomePath);
+  const policy = await createPolicy(policyName, genomePath, weightsPath);
   const startedAt = performance.now();
   const summary: BcEvalSummary = await evaluateBcFile(input, policy, {
     split,
@@ -92,6 +104,7 @@ async function main(): Promise<void> {
     split,
     seed: seedPrefix,
     ...(policyName === 'heuristic-v3' ? { genome: genomePath } : {}),
+    ...(policyName === 'nn' ? { weights: weightsPath } : {}),
     elapsedMs: Math.round(performance.now() - startedAt),
     ...summary,
   };
