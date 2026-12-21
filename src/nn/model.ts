@@ -181,6 +181,11 @@ function assertWeights(weights: NnModelWeights): void {
         `nn model: data length mismatch for ${entry.name}: expected ${tensorElements(entry.shape)}, got ${tensor.data.length}`,
       );
     }
+    for (const value of tensor.data) {
+      if (!Number.isFinite(value)) {
+        throw new Error(`nn model: non-finite weight in ${entry.name}`);
+      }
+    }
   }
 }
 

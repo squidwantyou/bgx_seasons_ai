@@ -1,7 +1,7 @@
 # NN 训练接线：训练框架与评估口径（T9.21）
 
-> 2026-12-21 · 状态：**评估口径已落地**（`pnpm bc:eval`），**训练框架已定案**（外部 PyTorch；
-> 本机无 torch/numpy、只有 3.7G 内存，不装重型依赖）。**M0 φ_rule 16 维已完成并对拍**；**M1 特征/token 编码器（TS + Python 镜像）已完成并对拍**；**M1 模型（TS 前向 + Python 参考对拍 + PyTorch 训练侧）已完成、前向性能已优化**；**M2 数据/推理管线已落地**（shard 导出 `pnpm nn:shards`、`NnPolicy` + `bc:eval --policy nn`、`tools/nn/{dataset,train_bc}.py`）；**实际训练需在有 torch 的外部环境执行**（本机未跑，下一班接手训练）。
+> 2026-12-21 23:00 · 状态：**评估口径已落地**（`pnpm bc:eval`），**训练框架已定案**（外部 PyTorch；
+> 本机无 torch/numpy、只有 3.7G 内存，不装重型依赖）。**M0 φ_rule 16 维已完成并对拍**；**M1 特征/token 编码器（TS + Python 镜像）已完成并对拍**；**M1 模型（TS 前向 + Python 参考对拍 + PyTorch 训练侧）已完成、前向性能已优化**；**M2 数据/推理管线已落地并新增纯 TS 训练器**（shard 导出 `pnpm nn:shards`、`NnPolicy` + `bc:eval --policy nn`、`tools/nn/{dataset,train_bc}.py`、`src/training/nn-trainer.ts` + `pnpm bc:train`）；**2026-12-21 本机已跑纯 TS BC 训练**（e1–e5，best e4 val top1 **54.64%**，超过 heuristic-v3 48.17%）；训练器 `player_fc1` 反向维数 bug 已修并加入数值梯度回归。外部 PyTorch 训练仍保留为参考/备用。
 
 ## 0. 现阶段产物
 
@@ -16,6 +16,7 @@
 | M1 模型 | `src/nn/model.ts` + `scripts/nn_model_ref.py` + `tools/nn/model.py` + `test/nn-model.test.ts` | TS 前向（权重校验/前向/权重文件解析）；Python 标准库参考前向；PyTorch 训练侧（`NnModel`、`collate`、权重导入导出，本机无 torch 未执行）；实测 **229,932** 参数 |
 | M2 shard | `src/training/bc-shards.ts` + `scripts/export-nn-shards.ts`（`pnpm nn:shards`）+ `test/nn-shards.test.ts` | 36,797 样本/246 局 → `data/nn/shards/`（train 30,758 / val 6,039；按 match 聚合不跨分片，卡池 hash 写入 manifest；gitignored） |
 | M2 训练侧 | `tools/nn/dataset.py` + `tools/nn/train_bc.py` | `dataset.py` 仅标准库（读 shard + `--validate`）；`train_bc.py` 需 torch（masked cross-entropy，按 val top-1 早停/存最优，导出 `bc-model.json` + `.pt` + report）；本机只做 `py_compile` 与 `--dry-run` |
+| M2 训练侧（纯 TS） | `src/training/nn-trainer.ts` + `scripts/train-bc.ts`（`pnpm bc:train`）+ `test/nn-trainer.test.ts` | 无 torch 的本机训练：手写前向/反向 + AdamW + 梯度裁剪，masked cross-entropy；与前向对拍 ≤1e-12、28 个参数数值梯度检查通过（新增 player_fc1 越界索引用例）；读同一 shard 契约，输出 `bc-model.json` + `bc-model-report.json`（不写 `.pt`）；2026-12-21 已训练 e1–e5（best e4），见 §2.3 |
 | M2 推理接线 | `src/nn/policy.ts` + `scripts/eval-bc.ts` | `NnPolicy` + `pnpm bc:eval -- --policy nn --weights data/nn/bc-model.json`；随机权重全 val 冒烟：6039 样本 0 error、top1 19.64%、67.9s |
 | 模型规格 | `docs/seasons-ai-nn-architecture.md`（在 `bgx_seasons/docs/games/`） | 架构稿 base 224,852 参数、φ_rule 16 维、token 编码、FiLM、双线性打分头 |
 | 设计稿 | `docs/seasons-ai-nn-design.md`（在 `bgx_seasons/docs/games/`） | v0.2 裁定稿 |
@@ -24,6 +25,7 @@
 
 - **框架：PyTorch 2.x（CPU 或 GPU 均可）**，在外部机器/独立环境跑；本机只做数据导出、编码契约、TS 前向与离线评估。
 - **不在本机装**：本机 3.7G 内存，`python3` 无 `torch`/`numpy`；训练环境要求 `torch>=2.1`、`numpy`（可选 GPU）。
+- **纯 TS 训练器（2026-12-21 夜新增）**：`src/training/nn-trainer.ts` + `scripts/train-bc.ts`（`pnpm bc:train`）复刻 TS 前向并手写反向/AdamW/梯度裁剪，直接在本机训练同一 shard 契约；`tools/nn/train_bc.py` 保留为外部 PyTorch 参考实现。`--init` 可加载已有 `bc-model.json` 继续训练（Adam 动量重置）。
 - 训练目录计划（M1 建）：`tools/nn/`（`dataset.py` / `model.py` / `train_bc.py` / `eval.py`），与 TS 仓同仓库、同卡表 hash；模型结构按架构稿 §3–§6。**实际参数量 229,932**（`nnModelParameterCount()` 与 PyTorch `parameter_count()` 一致）：架构稿 224,852 与实现的差异来自 effectKeys 词表 95 行（94+1 unknown）、卡 id 嵌入 96 行、token_type/region 各 8 行×64 维、FiLM 2×2,048 参数、static/dynamic 线性层偏置，以及架构稿个别行算术误差；以代码与权重文件为准。编码器镜像按本仓库既有约定放在 `scripts/nn_encoder.py`（CLI 读 `--card-table` / `--input`），卡表快照用 `pnpm nn:card-table` 导出到 `data/nn/card_table.json`。
 - **数据契约**：BC 样本原样作为训练输入；编码器是唯一共享契约——TS 推理侧与 Python 训练侧必须实现同一套特征/ token 编码（架构稿 §4/§5）。训练脚本不读引擎内部状态，只读样本的 `view + draftInfo + candidates + φ_rule`。
 - **shard 契约**（M2，已落地）：`scripts/export-nn-shards.ts` 读 BC v2 样本，按 match 聚合、整局不跨 shard，写 `data/nn/shards/{train,val}-{五位数}.jsonl.gz` + `manifest.json`（`version:1`、`encoderVersion:1`、`cardPoolHash`、`totals`、`splits.{train,val}.{samples,matches,shards[]}`）。每条 record 为 `src/training/bc-shards.ts` 的 `BcShardRecord{version,encoderVersion,cardPoolHash,phase,matchId,seat,seq,split,playerCount,matchKind,humanIndex,state,actions}`，`state`/`actions` 是 `src/nn/encoder.ts` 的 `NnEncodedState`/`NnEncodedAction`（含 `phi`）；val 不参与训练/早停选型。
@@ -57,22 +59,25 @@
 | random-legal-v1 | 19.84% | 34.11% | 1.18% | 18.29% |
 | heuristic-v1 | 39.49% | 37.34% | 8.88% | 40.84% |
 | heuristic-v3（champion） | **48.17%** | **49.35%** | 5.92% | **49.39%** |
+| NN BC（TS trainer，e4，清洗后） | **54.64%** | 46.77% | 18.34% | **57.04%** |
 
 按 matchKind（heuristic-v1 / v3）：exact 39.66% / 49.10%，payment_only 42.43% / 39.47%，forced 5.36% / 7.14%。
 （champion genome：`data/evolve-v3/champion.json`，`draftPrior` 默认 true。）
 
 **NN 目标**：M2 的 BC 模型 val top-1 应显著高于 heuristic-v3 的 48.17%（draft/play 分别对比），同时棋力门槛按 §2.2。
 
+**2026-12-21 23:00 结果**：纯 TS 训练器在本机跑完 5 个 epoch（30,758 train / 6,039 val，batch 64，lr 3e-4，weight decay 1e-2，seed 1），best epoch 4：val top1 **54.64%**（3300/6039，errors 0），draft 46.77%（362/774）、organize 18.34%（31/169）、play 57.04%（2907/5096）。比 heuristic-v3 整体 +6.47pp（draft −2.58pp、organize +12.43pp、play +7.65pp）；matchKind：exact 55.60%、payment_only 46.88%、forced 5.36%。训练记录：`data/nn/bc-model-report.json`（由 `/tmp/bc-train.log` 恢复，e1 47.66%、e2 48.92%、e3 51.88%、e4 54.64%、e5 53.90%）。**这只是人类动作拟合指标，不是棋力**；按 §2.2 还要做对 Genome v3 的 1000 局评估，暂不更新 chushou。
+
 ## 3. 下一步
 
 1. ~~**M1 特征编码器**~~：已完成（2026-12-19）——`src/nn/{card-table,encoder}.ts` + `scripts/nn_encoder.py` + `scripts/export-nn-card-table.ts`；`test/nn-encoder.test.ts` 对拍 40 个随机 A2 局面（draft/play/choice、2p/4p、含 fairDraftInfo 非空知识）逐字段一致。
 2. ~~**M1 模型**~~：已完成（2026-12-20）——`src/nn/model.ts`（TS 前向、权重校验/文件解析）、`scripts/nn_model_ref.py`（Python 标准库参考前向）、`tools/nn/model.py`（PyTorch 训练侧：`NnModel`/`collate`/权重导入导出，本机无 torch 未执行、仅 `py_compile`）、`test/nn-model.test.ts`（参数表与 229,932 计数、权重校验、真实样本形状、6 个真实 A2 样本 + 100 组随机输入 TS↔Python 参考 `<1e-5`）。**性能**：2026-12-20 23:00 优化后 draft forward p50 ≈1.75–1.85ms（≈13.05ms → 约 7×），play 约 2.42ms；`<2ms` 在更长 token 序列仍未达，`organize` 完整决策瓶颈是候选生成（≈48–52ms）。后续优化不改变数值。
-3. **M2 BC**：数据/推理管线已完成（2026-12-21）——`pnpm nn:shards`（`src/training/bc-shards.ts`、`scripts/export-nn-shards.ts`、`test/nn-shards.test.ts` 6 例，导出 36,797 样本/246 局到 `data/nn/shards/`，train 30,758 / val 6,039）、`NnPolicy`（`src/nn/policy.ts`）、`bc:eval --policy nn --weights ...`、`tools/nn/dataset.py`（标准库读 shard + `--validate`）、`tools/nn/train_bc.py`（PyTorch 训练：masked CE、val top-1 选最优、导出 `bc-model.json`/`.pt`/report）。**本机无 torch，训练尚未执行**；在有 torch 的外部环境跑：
-   - `pnpm nn:shards -- --input data/bc/human-samples.jsonl.gz --out data/nn/shards`
-   - `python3 tools/nn/dataset.py --validate data/nn/shards`
-   - `python3 tools/nn/train_bc.py --shards data/nn/shards --out data/nn --card-table data/nn/card_table.json --epochs 12 --batch-size 64`
-   - 回传 `data/nn/bc-model.json` 后：`NODE_OPTIONS=--max-old-space-size=512 pnpm bc:eval -- --split val --policy nn --weights data/nn/bc-model.json --out data/bc/eval-nn.json`，对比 §2.3 的 48.17% baseline；再按 §2.2 做棋力评估。
-   - 管线冒烟（已完成，随机权重，非训练结果）：全 val 6039 样本 0 error、top1 19.64%（draft 31.78% / play 18.39%）、67.9s。
+3. **M2 BC**：数据/推理管线已完成（2026-12-21）——`pnpm nn:shards`（`src/training/bc-shards.ts`、`scripts/export-nn-shards.ts`、`test/nn-shards.test.ts` 6 例，导出 36,797 样本/246 局到 `data/nn/shards/`，train 30,758 / val 6,039）、`NnPolicy`（`src/nn/policy.ts`）、`bc:eval --policy nn --weights ...`、`tools/nn/dataset.py`（标准库读 shard + `--validate`）、`tools/nn/train_bc.py`（PyTorch 训练：masked CE、val top-1 选最优、导出 `bc-model.json`/`.pt`/report）。**纯 TS 训练已完成**（2026-12-21）：`src/training/nn-trainer.ts` + `scripts/train-bc.ts`，命令：
+   - `NODE_OPTIONS=--max-old-space-size=512 pnpm bc:train -- --epochs 8 --patience 3 --max-val-batches 0 --out data/nn`
+   - 结果 e4 val top1 **54.64%**（见 §2.3）；模型 `data/nn/bc-model.json`，report `data/nn/bc-model-report.json`；全 val 复测命令 `NODE_OPTIONS=--max-old-space-size=512 pnpm bc:eval -- --split val --policy nn --weights data/nn/bc-model.json --out data/bc/eval-nn.json`。
+   - 外部 PyTorch 路线仍可用：`python3 tools/nn/train_bc.py --shards data/nn/shards --out data/nn --card-table data/nn/card_table.json --epochs 12 --batch-size 64`；本机无 torch，仅 `py_compile`/`--dry-run`。
+   - 管线冒烟（随机权重，非训练结果）：全 val 6039 样本 0 error、top1 19.64%（draft 31.78% / play 18.39%）、67.9s。
+   - **下一步**：①对 Genome v3 做 §2.2 棋力评估；②用修好的反向从零重训，或对 e4 死行（`player_fc1.weight` 39 行）做复活实验；③棋力达标才按上线规则更新 chushou。
 4. ~~**评测脚本接入**~~：已完成（2026-12-21）——`bc:eval` 现覆盖 heuristic-v1 / heuristic-v3 / random / greedy / nn，`--weights` 默认 `data/nn/bc-model.json`。
 
 ## 4. 复现与限制
@@ -84,8 +89,13 @@
   - `pnpm bc:eval -- --split val --policy nn --weights data/nn/bc-model.json --out data/bc/eval-nn.json`（随机权重冒烟：`--weights data/nn/random-model.json`）
 - `data/` 已被 `.gitignore` 忽略；基线 report JSON 留本机 `data/bc/eval-*.json`，不入库。
 - 前向基准：`pnpm nn:bench`（`scripts/nn-bench.ts`，确定性自对弈取 draft/play/organize 各一例；输出 token 数与 forward/decision 的 avg/p50/p90；`--reps` 可调）。
-- 本机限制：无 torch/numpy、可用内存约 <1.5G；不并行构建、不做重型训练。
-- `tools/nn/model.py` 与 `tools/nn/train_bc.py` 依赖 `torch>=2.1`，本机只做过 `python3 -m py_compile`/`--dry-run`（`dataset.py` 为纯标准库）；首次在训练环境使用前先跑 `model.py` CLI 与 `scripts/nn_model_ref.py` 对拍（同一 fixture 输入/输出格式），并先 `dataset.py --validate` 检查 shard。
-- M2 训练复测模板：`python3 tools/nn/train_bc.py --shards data/nn/shards --out data/nn --card-table data/nn/card_table.json --epochs 12 --batch-size 64` → 回传 `data/nn/bc-model.json` → `NODE_OPTIONS=--max-old-space-size=512 pnpm bc:eval -- --split val --policy nn --weights data/nn/bc-model.json --out data/bc/eval-nn.json`。
+- 本机限制：无 torch/numpy、可用内存约 <1.5G；不并行构建、不做重型训练。纯 TS 训练器单线程约占 1 核 / 250MB 常驻，全量单 epoch（30,758 样本 + 6,039 val）实测约 11–12 分钟。
+- **纯 TS 训练命令**：`NODE_OPTIONS=--max-old-space-size=512 pnpm bc:train -- --epochs 8 --patience 3 --max-val-batches 0 --out data/nn`（`--max-val-batches 0` 用全 val；`--init data/nn/bc-model.json` 可继续训练）。产物 `data/nn/bc-model.json` + `data/nn/bc-model-report.json`，随后 `NODE_OPTIONS=--max-old-space-size=512 pnpm bc:eval -- --split val --policy nn --weights data/nn/bc-model.json --out data/bc/eval-nn.json`。2026-12-21 实测单 epoch ≈694s（约 11.6 分钟），5 个 epoch 共 3476.5s。
+- **训练器 `player_fc1` 反向 bug（2026-12-21 夜发现并修复）**：`src/training/nn-trainer.ts` 的 player/global 分支对 `${prefix}_fc1` 调 `linearBackward` 时把 `player_fc1` 的 `inDim`（16）误传成 `D`（64），读取 `x[16..63]` 越界得到 `undefined`，乘以梯度产生 NaN；权重行按 `4r+1..4r+3` 变成 NaN，训练越久坏行越多。ReLU 在 TS 实现里把 NaN 当 0，因此前向分数仍有限、e4 的 val 指标有效，但保存的 JSON 里这些行是 `null`，`parseNnModelFile` 读入时报 `invalid data for player_fc1.weight`。
+  - 修复：player 分支 `inDim` 改为 `prefix === 'player' ? 16 : D`；`src/nn/model.ts` 的 `assertWeights` 增加逐元素 `Number.isFinite` 校验（非有限立即报错）；`test/nn-trainer.test.ts` 增加 `player_fc1.weight` 索引 40/1000 与 bias 40 的额外梯度用例。
+  - 验证：修复后 256 样本训练输出的 JSON 无 null；数值梯度测试全过；全仓 144/145（唯一失败为既有 `candidates.test.ts` v1 snapshot）。
+  - e4 模型清洗：`data/nn/bc-model.json` 的 39 个坏行（`player_fc1.weight` 的 16 个权重 + 对应 bias）置 0；ReLU 后与训练时 NaN→0 等价，全 val top1 仍为 54.64%。metadata 记 `postprocess` 与 `deadPlayerFc1Rows`；原始坏文件备份 `/tmp/bc-model-buggy-e4.json`。后续重训应使用已修复的训练器。
+- `tools/nn/model.py` 与 `tools/nn/train_bc.py` 依赖 `torch>=2.1`，本机只做过 `python3 -m py_compile`/`--dry-run`（`dataset.py` 为纯标准库）；首次在训练环境使用前先跑 `model.py` CLI 与 `scripts/nn_model_ref.py` 对拍（同一 fixture 输入/输出格式），并先 `dataset.py --validate` 检查 shard。`tools/nn/model.py` 的 card mean/max 池化已修正为使用经过全部 transformer 层后的 token（与 TS/`nn_model_ref.py` 对齐）。
+- M2 训练复测模板（外部 PyTorch）：`python3 tools/nn/train_bc.py --shards data/nn/shards --out data/nn --card-table data/nn/card_table.json --epochs 12 --batch-size 64` → 回传 `data/nn/bc-model.json` → `NODE_OPTIONS=--max-old-space-size=512 pnpm bc:eval -- --split val --policy nn --weights data/nn/bc-model.json --out data/bc/eval-nn.json`。
 - M1 模型对拍 fixture 生成沿用 `test/nn-encoder.test.ts` 的 `collectFixtureSamples` + `encodeSample`；真实样本 6 个（3 draft/3 play）、随机合成 100 组，容差 1e-5。
 - 权重文件 JSON 结构 `{version, cardPoolHash, config, metadata, parameters:{name:{shape,data}}}`；`buildNnModelFile()` 用 float32 写出，`parseNnModelFile()` 校验参数名/形状/长度。

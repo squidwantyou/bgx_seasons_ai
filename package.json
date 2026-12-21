@@ -41,7 +41,8 @@
     "bc:eval": "tsx --tsconfig tsconfig.runtime.json scripts/eval-bc.ts",
     "nn:card-table": "tsx --tsconfig tsconfig.runtime.json scripts/export-nn-card-table.ts",
     "nn:bench": "tsx --tsconfig tsconfig.runtime.json scripts/nn-bench.ts",
-    "nn:shards": "tsx --tsconfig tsconfig.runtime.json scripts/export-nn-shards.ts"
+    "nn:shards": "tsx --tsconfig tsconfig.runtime.json scripts/export-nn-shards.ts",
+    "bc:train": "tsx --tsconfig tsconfig.runtime.json scripts/train-bc.ts"
   },
   "dependencies": {
     "@bgx/game-kit": "link:../boardgamex/packages/game-kit",

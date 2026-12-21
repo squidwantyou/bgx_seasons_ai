@@ -478,10 +478,14 @@ class NnModel(nn.Module):
         weights = torch.nan_to_num(weights, nan=0.0)
         attended = (tokens * weights.unsqueeze(-1)).sum(dim=1)
 
+        # 与 TS `createNnModel` / `scripts/nn_model_ref.py` 一致：卡牌 mean/max
+        # 取的是经过全部 transformer 层之后的 token，而不是输入编码 token。
+        card_token_count = card_tokens.shape[1]
+        card_tokens_out = tokens[:, :card_token_count, :]
         card_count = card_mask.sum(dim=1, keepdim=True)
-        card_mean = (card_tokens * card_mask.unsqueeze(-1)).sum(dim=1) / card_count.clamp(min=1)
+        card_mean = (card_tokens_out * card_mask.unsqueeze(-1)).sum(dim=1) / card_count.clamp(min=1)
         card_mean = torch.where(card_mask.any(dim=1, keepdim=True), card_mean, torch.zeros_like(card_mean))
-        card_max = card_tokens.masked_fill(~card_mask.unsqueeze(-1), float("-inf")).max(dim=1).values
+        card_max = card_tokens_out.masked_fill(~card_mask.unsqueeze(-1), float("-inf")).max(dim=1).values
         card_max = torch.where(card_mask.any(dim=1, keepdim=True), card_max, torch.zeros_like(card_max))
         state = self.pool.proj(torch.cat([attended, card_mean, card_max], dim=-1))
 
@@ -496,7 +500,6 @@ class NnModel(nn.Module):
         action_params = floats("action_params")
         action_phi = floats("action_phi")
 
-        card_token_count = card_tokens.shape[1]
         action_count = action_type.shape[1]
         valid_refs = action_refs_mask & action_mask.unsqueeze(-1) & (action_refs >= 0) & (action_refs < card_token_count)
         safe_refs = action_refs.clamp(0, max(card_token_count - 1, 0))
