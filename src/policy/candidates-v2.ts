@@ -556,10 +556,17 @@ function choiceCandidates(
       const amount = Math.floor(asNumber(options['amount'], 0));
       const pay = options['mode'] === 'pay';
       const caps: Partial<Record<Element, number>> = {};
-      const max = isRecord(options['maxPerElement']) ? options['maxPerElement'] : {};
+      const maxPerElement = isRecord(options['maxPerElement']) ? options['maxPerElement'] : null;
       const reserve = effectiveReserve(view, seat);
       for (const element of ELEMENTS) {
-        const cap = typeof max[element] === 'number' ? (max[element] as number) : amount;
+        // 引擎 `parseElementAlloc` 在 maxPerElement 存在时把缺省元素当 0 上限
+        //（`raw > (maxPerElement[element] ?? 0)`）；候选必须按同一规则夹紧。
+        const cap =
+          maxPerElement === null
+            ? amount
+            : typeof maxPerElement[element] === 'number'
+              ? (maxPerElement[element] as number)
+              : 0;
         caps[element] = pay ? Math.min(cap, reserve[element] ?? 0) : cap;
       }
       if (options['then'] === 'summon_cost') {
@@ -700,7 +707,9 @@ function choiceCandidates(
       const mandatory = options['mandatoryKeep'] === true;
       const combos = combinations(pool.length, Math.min(keep, pool.length));
       const out = combos.slice(0, 64).map((indices) => resolve(indices.map((index) => pool[index]?.u)));
-      if (!mandatory) out.unshift(resolve([]));
+      // 只有抽牌骰（die_draw）在非强制保留时允许空选；其他 card_list 的 keep >= 1，
+      // 空列表会被引擎以 choice_card_count 拒绝（2026-12-22 强度评估 1000 局前冒烟发现）。
+      if (!mandatory && pending.key === 'die_draw') out.unshift(resolve([]));
       return out;
     }
 

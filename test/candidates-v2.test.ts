@@ -27,6 +27,76 @@ function reachPlay(seed: string): SeasonsState {
 }
 
 describe('候选生成器 v2', () => {
+  it('card_list 只在 die_draw 非强制时给空选（避免引擎 choice_card_count）', () => {
+    const cards = [
+      { u: 101, i: 1 },
+      { u: 102, i: 2 },
+    ];
+    const makeView = (key: string, options: Record<string, unknown>): SeasonsGameView =>
+      ({
+        phase: 'play',
+        players: [
+          { seat: 0, isYou: true, hand: cards, played: [] },
+          { seat: 1, isYou: false, hand: [], played: [] },
+        ],
+        pendingChoice: {
+          kind: 'card_list',
+          key,
+          choosingSeat: 0,
+          options: { cards, keep: 1, ...options },
+        },
+      }) as unknown as SeasonsGameView;
+    const hasEmpty = (key: string, options: Record<string, unknown>): boolean =>
+      generateCandidatesV2(makeView(key, options), 0).some(
+        (item) =>
+          item.action.type === 'resolve-choice' &&
+          Array.isArray(item.action.choice) &&
+          item.action.choice.length === 0,
+      );
+    expect(hasEmpty('die_draw', { mandatoryKeep: false })).toBe(true);
+    expect(hasEmpty('die_draw', { mandatoryKeep: true })).toBe(false);
+    expect(hasEmpty('other_key', {})).toBe(false);
+  });
+
+  it('element_alloc 缺省元素按 0 上限（避免 choice_over_limit）', () => {
+    const view = {
+      phase: 'play',
+      players: [
+        {
+          seat: 0,
+          isYou: true,
+          hand: [],
+          played: [],
+          energies: { water: 2, air: 2, fire: 2, earth: 2 },
+        },
+        {
+          seat: 1,
+          isYou: false,
+          hand: [],
+          played: [],
+          energies: { water: 0, air: 0, fire: 0, earth: 0 },
+        },
+      ],
+      pendingChoice: {
+        kind: 'element_alloc',
+        key: 'alloc-test',
+        choosingSeat: 0,
+        options: { amount: 2, maxPerElement: { water: 1 }, mode: 'take' },
+      },
+    } as unknown as SeasonsGameView;
+    const candidates = generateCandidatesV2(view, 0);
+    const allocations = candidates.flatMap((item) =>
+      item.action.type === 'resolve-choice' ? [item.action.choice as Record<string, number>] : [],
+    );
+    expect(allocations.length).toBeGreaterThan(0);
+    for (const alloc of allocations) {
+      expect(alloc['water'] ?? 0).toBeLessThanOrEqual(1);
+      expect(alloc['air'] ?? 0).toBe(0);
+      expect(alloc['fire'] ?? 0).toBe(0);
+      expect(alloc['earth'] ?? 0).toBe(0);
+    }
+  });
+
   it('draft：每张牌一个 draft-pick，key 唯一', () => {
     const state = seasons.setup(2, { pool: 'standard' }, createRng('v2-draft'));
     const view = seasons.view(state, 0, true);
