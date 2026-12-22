@@ -1,7 +1,7 @@
 # NN 训练接线：训练框架与评估口径（T9.21）
 
 > 2026-12-22 04:00 · 状态：**BC 离线评估 + 棋力评估口径均已落地**（`pnpm bc:eval` / `pnpm nn:strength`），**训练框架已定案**（外部 PyTorch；
-> 本机无 torch/numpy、只有 3.7G 内存，不装重型依赖）。**M0 φ_rule 16 维已完成并对拍**；**M1 特征/token 编码器（TS + Python 镜像）已完成并对拍**；**M1 模型（TS 前向 + Python 参考对拍 + PyTorch 训练侧）已完成、前向性能已优化**；**M2 数据/推理管线已落地并新增纯 TS 训练器**（shard 导出 `pnpm nn:shards`、`NnPolicy` + `bc:eval --policy nn`、`tools/nn/{dataset,train_bc}.py`、`src/training/nn-trainer.ts` + `pnpm bc:train`）；**2026-12-21 本机已跑纯 TS BC 训练**（e1–e5，best e4 val top1 **54.64%**，超过 heuristic-v3 48.17%）；训练器 `player_fc1` 反向维数 bug 已修并加入数值梯度回归。**2026-12-22 棋力评估已落地并跑出 e4 对 Genome v3 的 1000 局结果（**15.5%**，155/1000，远低于 ≥80% 门槛，未上线）**。外部 PyTorch 训练仍保留为参考/备用。
+> 本机无 torch/numpy、只有 3.7G 内存，不装重型依赖）。**M0 φ_rule 16 维已完成并对拍**；**M1 特征/token 编码器（TS + Python 镜像）已完成并对拍**；**M1 模型（TS 前向 + Python 参考对拍 + PyTorch 训练侧）已完成、前向性能已优化**；**M2 数据/推理管线已落地并新增纯 TS 训练器**（shard 导出 `pnpm nn:shards`、`NnPolicy` + `bc:eval --policy nn`、`tools/nn/{dataset,train_bc}.py`、`src/training/nn-trainer.ts` + `pnpm bc:train`）；**2026-12-21 本机已跑纯 TS BC 训练**（e1–e5，best e4 val top1 **54.64%**，超过 heuristic-v3 48.17%）；训练器 `player_fc1` 反向维数 bug 已修并加入数值梯度回归。**2026-12-22 棋力评估已落地并跑出 e4 对 Genome v3 的 1000 局结果（**15.5%**，155/1000，远低于 ≥80% 门槛，未上线）**；**2026-12-23 修复后从零重训（5 epoch）全 val 54.13%、对 v3 1000 局 15.3%，无提升；相位消融见 §2.2**。外部 PyTorch 训练仍保留为参考/备用。
 
 ## 0. 现阶段产物
 
@@ -52,6 +52,8 @@
 - 单决策延迟 p50/p95；泄漏测试（隐藏字段哨兵、rng 扰动、fairDraftInfo 子集/首抽不可见）。
 - **实现（2026-12-22）**：`src/training/strength-eval.ts`（`evaluateStrength`，A2 自对弈；每对局奇偶换座；输出 wins/losses/draws/failures、winRate、Wilson 95% CI、decisions、decisionMs{mean,p50,p95,p99,max}、durationMs；对手支持 `random`/`greedy`/`heuristic-v1`/`champion`；`--candidates v1|v2`、`--no-draft-info`、`--max-steps`；`draftInfo:true` 时每个候选策略注入 `DraftKnowledgeBook` 的 visible knowledge）+ `scripts/evaluate-nn.ts`（`pnpm nn:strength -- --games 1000 --opponent champion --seed nn-strength --out data/nn/eval-strength-champion.json`）+ `test/strength-eval.test.ts`（Wilson 区间、换座/统计守恒/耗时、draftInfo 注入、参数校验）+ `test/nn-leakage.test.ts`（隐藏字段哨兵、ctx.rng 扰动、fairDraftInfo 子集/首抽不可见、fairDraftInfo 键集）。
 - **结果（2026-12-22 04:23，e4 BC 模型，1000 局，seed `nn-strength`，v2 候选 + draftInfo=true）**：vs Genome v3（`heuristic-v3`，`data/evolve-v3/champion.json`）**155 胜 / 845 负 / 0 平 / 0 失败 = 15.5%**（Wilson 95% [13.39%, 17.87%]），远低于 ≥80% 门槛；94,205 个决策，单决策 mean 5.228ms / p50 4.344ms / p95 10.625ms / p99 19.705ms / max 39.635ms，总耗时 790,219ms。**结论**：BC 人类动作 top-1 54.64% 只是模仿指标，不等于棋力；当前 e4 不能上线（2026-12-19 上线规则要求确实强于线上策略）。报告固定落在 `data/nn/eval-strength-champion.json`（gitignored）。
+- **结果（2026-12-23 00:20，修复 `player_fc1` 后从零重训的 e5/retrain 模型，seed 1，5 epoch，每 epoch 在 3200 子集 val 上选优，batch 64/lr 3e-4/decay 1e-2）**：子集 val top1 e1–e5 = 47.88 / 48.84 / 50.78 / **53.16** / 52.91%，best e4；全 val `bc:eval` **54.13%**（3269/6039；draft 46.64%、organize 15.98%、play 56.53%、exact 54.99%、payment_only 48.66%、forced 0%）。对 Genome v3 1000 局 **152W/846L/2D = 15.3%**（Wilson [13.2%, 17.66%]；96,381 决策，mean 5.231ms/p50 4.313/p95 10.568/p99 19.806/max 49.124ms，808.5s），对比 e4 的 15.5%（155W/845L）**无提升**。模型 `data/nn/bc-model-retrain-e5.json`（当前 canonical `data/nn/bc-model.json` 亦为该次重训），报告 `data/nn/bc-model-report-retrain-e5.json`、`data/nn/bc-eval-retrain-e5.json`、`data/nn/eval-strength-champion-retrain-e5.json`（均 gitignored）。**结论：`player_fc1` 反向 bug 不是棋力主因；BC 模仿 top1 不代表棋力。**
+- **相位消融（200 局，seed `ablate-hybrid`，v2 候选 + draftInfo，对手 Genome v3）**：NN 只负责 draft = 32.5%（65W/135L）、只负责 play = 30.0%（60W/140L）、只负责 organize = 52.5%（105W/95L）；NN 对 heuristic-v1 = 31.5%（63W/137L）。draft 与 play 两个关键相位都显著拖累，不是单相位问题；当前 BC 策略连 heuristic-v1 都打不过。临时脚本已删除。
 - **评估前修的合法性问题（都在 `src/policy/candidates-v2.ts`，已加回归测试）**：① `card_list` 非 mandatory 时一律追加空 `resolve([])`，但引擎只允许 `pending.key === 'die_draw'` 的空选择（`src/server/engine.ts:2598`；`parseCardList` 见 `src/server/rules/choice.ts:48`）→ 改为 `!mandatory && pending.key === 'die_draw'`；② `element_alloc` 在 `maxPerElement` 存在时缺省元素引擎按 0 上限（`raw > (maxPerElement[element] ?? 0)`→`choice_over_limit`），候选却用 `amount` → 改为缺省元素 cap=0。修后 100 局 smoke 0 失败、1000 局 0 失败。
 - **测试用例旧快照**：`test/candidates.test.ts` 的 v1 golden snapshot 因 `summon` 动作新增 `cardUid: 26` 字段而更新（`pnpm test -- test/candidates.test.ts -u`）。
 
@@ -82,7 +84,7 @@
    - 结果 e4 val top1 **54.64%**（见 §2.3）；模型 `data/nn/bc-model.json`，report `data/nn/bc-model-report.json`；全 val 复测命令 `NODE_OPTIONS=--max-old-space-size=512 pnpm bc:eval -- --split val --policy nn --weights data/nn/bc-model.json --out data/bc/eval-nn.json`。
    - 外部 PyTorch 路线仍可用：`python3 tools/nn/train_bc.py --shards data/nn/shards --out data/nn --card-table data/nn/card_table.json --epochs 12 --batch-size 64`；本机无 torch，仅 `py_compile`/`--dry-run`。
    - 管线冒烟（随机权重，非训练结果）：全 val 6039 样本 0 error、top1 19.64%（draft 31.78% / play 18.39%）、67.9s。
-   - **下一步**：①~~对 Genome v3 做 §2.2 棋力评估~~ 已完成（2026-12-22，e4 对 Genome v3 **15.5%**，0 失败，详见 §2.2）；②用修好的反向从零重训，或对 e4 死行（`player_fc1.weight` 39 行）做复活实验；③棋力达标才按上线规则更新 chushou（当前不达标，未上线）。
+   - **下一步**：①~~对 Genome v3 做 §2.2 棋力评估~~ 已完成（2026-12-22，e4 对 Genome v3 **15.5%**，0 失败，详见 §2.2）；②~~用修好的反向从零重训~~ 已完成（2026-12-23，全 val 54.13%、对 v3 15.3%，无提升，消融见 §2.2）；③需换路线：自对弈/RL、价值头+搜索、增加人类/BGA 数据或更强训练目标，先小规模对照；④棋力达标才按上线规则更新 chushou（当前不达标，未上线）。
 4. ~~**评测脚本接入**~~：已完成（2026-12-21）——`bc:eval` 现覆盖 heuristic-v1 / heuristic-v3 / random / greedy / nn，`--weights` 默认 `data/nn/bc-model.json`。
 
 ## 4. 复现与限制
