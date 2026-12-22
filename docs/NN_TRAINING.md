@@ -1,7 +1,7 @@
 # NN 训练接线：训练框架与评估口径（T9.21）
 
 > 2026-12-22 04:00 · 状态：**BC 离线评估 + 棋力评估口径均已落地**（`pnpm bc:eval` / `pnpm nn:strength`），**训练框架已定案**（外部 PyTorch；
-> 本机无 torch/numpy、只有 3.7G 内存，不装重型依赖）。**M0 φ_rule 16 维已完成并对拍**；**M1 特征/token 编码器（TS + Python 镜像）已完成并对拍**；**M1 模型（TS 前向 + Python 参考对拍 + PyTorch 训练侧）已完成、前向性能已优化**；**M2 数据/推理管线已落地并新增纯 TS 训练器**（shard 导出 `pnpm nn:shards`、`NnPolicy` + `bc:eval --policy nn`、`tools/nn/{dataset,train_bc}.py`、`src/training/nn-trainer.ts` + `pnpm bc:train`）；**2026-12-21 本机已跑纯 TS BC 训练**（e1–e5，best e4 val top1 **54.64%**，超过 heuristic-v3 48.17%）；训练器 `player_fc1` 反向维数 bug 已修并加入数值梯度回归。**2026-12-22 棋力评估已落地并跑出 e4 对 Genome v3 的 1000 局结果（**15.5%**，155/1000，远低于 ≥80% 门槛，未上线）**；**2026-12-23 修复后从零重训（5 epoch）全 val 54.13%、对 v3 1000 局 15.3%，无提升；相位消融见 §2.2**。外部 PyTorch 训练仍保留为参考/备用。
+> 本机无 torch/numpy、只有 3.7G 内存，不装重型依赖）。**M0 φ_rule 16 维已完成并对拍**；**M1 特征/token 编码器（TS + Python 镜像）已完成并对拍**；**M1 模型（TS 前向 + Python 参考对拍 + PyTorch 训练侧）已完成、前向性能已优化**；**M2 数据/推理管线已落地并新增纯 TS 训练器**（shard 导出 `pnpm nn:shards`、`NnPolicy` + `bc:eval --policy nn`、`tools/nn/{dataset,train_bc}.py`、`src/training/nn-trainer.ts` + `pnpm bc:train`）；**2026-12-21 本机已跑纯 TS BC 训练**（e1–e5，best e4 val top1 **54.64%**，超过 heuristic-v3 48.17%）；训练器 `player_fc1` 反向维数 bug 已修并加入数值梯度回归。**2026-12-22 棋力评估已落地并跑出 e4 对 Genome v3 的 1000 局结果（**15.5%**，155/1000，远低于 ≥80% 门槛，未上线）**；**2026-12-23 修复后从零重训（5 epoch）全 val 54.13%、对 v3 1000 局 15.3%，无提升；相位消融见 §2.2**。**2026-12-23 04:00 状态价值头 + 一层搜索实验完成：confirm-200 同种子 base 31W/169L（15.5%）vs matchup 价值头 topK4 28W/170L/1D（14.25%），无提升、决策耗时 2.6×；不接入、不部署，见 §2.4**。外部 PyTorch 训练仍保留为参考/备用。
 
 ## 0. 现阶段产物
 
@@ -20,6 +20,7 @@
 | M2 推理接线 | `src/nn/policy.ts` + `scripts/eval-bc.ts` | `NnPolicy` + `pnpm bc:eval -- --policy nn --weights data/nn/bc-model.json`；随机权重全 val 冒烟：6039 样本 0 error、top1 19.64%、67.9s |
 | M2 棋力评估 | `src/training/strength-eval.ts` + `scripts/evaluate-nn.ts`（`pnpm nn:strength`）+ `test/strength-eval.test.ts` + `test/nn-leakage.test.ts` | 1000 局、奇偶换座、Wilson 95% CI、单决策耗时 mean/p50/p95/p99/max；`--candidates v1\|v2`、`--no-draft-info`；隐藏字段哨兵 / rng 扰动 / fairDraftInfo 子集泄漏测试 |
 | 模型规格 | `docs/seasons-ai-nn-architecture.md`（在 `bgx_seasons/docs/games/`） | 架构稿 base 224,852 参数、φ_rule 16 维、token 编码、FiLM、双线性打分头 |
+| 状态价值头 + 一层搜索（实验） | `src/training/value-head.ts`、`src/training/outcomes.ts`、`src/policy/value-search.ts`、`scripts/train-value*.ts`、`test/value-head.test.ts`、`test/value-search.test.ts` | `ValueHead` 128→64→1 MLP 预测归一化终局分差；`ValueSearchPolicy` 对 base NN 的 topK 候选逐个 reduce 后用价值头评估后继（对手视角取负）+ 与 base 分混合；人类 BC 价值头 val corr 0.7708、matchup 分布价值头 val corr 0.5535；confirm-200 搜索 14.25% vs base 15.5%，未提升，未接入 |
 | 设计稿 | `docs/seasons-ai-nn-design.md`（在 `bgx_seasons/docs/games/`） | v0.2 裁定稿 |
 
 ## 1. 训练框架（定案）
@@ -75,6 +76,16 @@
 
 **2026-12-21 23:00 结果**：纯 TS 训练器在本机跑完 5 个 epoch（30,758 train / 6,039 val，batch 64，lr 3e-4，weight decay 1e-2，seed 1），best epoch 4：val top1 **54.64%**（3300/6039，errors 0），draft 46.77%（362/774）、organize 18.34%（31/169）、play 57.04%（2907/5096）。比 heuristic-v3 整体 +6.47pp（draft −2.58pp、organize +12.43pp、play +7.65pp）；matchKind：exact 55.60%、payment_only 46.88%、forced 5.36%。训练记录：`data/nn/bc-model-report.json`（由 `/tmp/bc-train.log` 恢复，e1 47.66%、e2 48.92%、e3 51.88%、e4 54.64%、e5 53.90%）。**这只是人类动作拟合指标，不是棋力**；按 §2.2 还要做对 Genome v3 的 1000 局评估，暂不更新 chushou。
 
+### 2.4 状态价值头 + 一层搜索（2026-12-23，未提升）
+
+- **动机**：BC top-1 54% 但棋力仅 15.5%，且相位消融显示 draft/play 两个关键相位都被拖累。尝试用「价值头 + 一层搜索」补策略：让 NN 给 topK 候选打分，再模拟一步，用状态价值评估后继。
+- **实现**：`src/training/value-head.ts`（`ValueHead`，输入 128 维 `NnEncodedState` 的 global/player/card 池化，128→64→1，目标为「本座位终局分 − 对手平均分」）/`src/training/outcomes.ts`（从 DB 终局分差标注样本）；`src/policy/value-search.ts` 的 `ValueSearchPolicy`：取 base NN 的 topK 候选，逐候选 `reduce` 一层，编码后继并调用价值头，若下一行动者是对方则取负；最终分 = base 分 + `policyWeight` × 归一化价值增量的缩放，另支持 `valueWeight` 与状态相关 wrapper。`scripts/evaluate-nn.ts` 增 `--value-head`、`--top-k`、`--policy-weight`、`--value-weight`；`scripts/train-value.ts` 训练人类 BC 价值头，`scripts/train-value-matchup.ts` 从 NN-vs-champion 自对弈生成分布内样本。
+- **人类 BC 价值头**：26,230 train / 5,342 val（113/23 局），val RMSE **0.5927**、corr **0.7708**；topK=4 `compare-50` **0/50**（base 5/50）、topK=2 **6/50**、topK=4 冒烟 1/10。
+- **matchup 分布价值头**（150 局 NN vs Genome v3，v2 候选）：22,385 train / 5,423 val，val RMSE **0.7003**、corr **0.5535**；`compare-50` topK=4 **10/50=20%**（小样本，后续未复现）。
+- **confirm-200 同种子复测**（2p vs Genome v3，v2 候选 + draftInfo=true，seed `confirm-200`）：base **31W/169L/0D=15.5%**，决策 mean 5.25ms；matchup 价值头 + topK=4 **28W/170L/1D=14.25%**，决策 mean 13.851ms（约 2.6×）。搜索无提升，且 50 局的 20% 判为小样本噪声。
+- **结论**：一层状态价值搜索在两个训练分布下都不胜任；value corr 0.55 的误差会直接放大成错误改选，且候选集中的 base 最优往往已不差。**不接入 chushou、不部署**；代码保留为实验分支，后续方向：胜率/soft 结果目标、置信门控（仅高价值差时改选）、2-ply/rollout、自对弈/PPO。
+- 验证：`pnpm test` **32 文件 / 159 tests 全过**；typecheck 仅既有 4 文件错误、新文件 0 错；产物在 `data/nn/`（gitignored）。
+
 ## 3. 下一步
 
 1. ~~**M1 特征编码器**~~：已完成（2026-12-19）——`src/nn/{card-table,encoder}.ts` + `scripts/nn_encoder.py` + `scripts/export-nn-card-table.ts`；`test/nn-encoder.test.ts` 对拍 40 个随机 A2 局面（draft/play/choice、2p/4p、含 fairDraftInfo 非空知识）逐字段一致。
@@ -84,7 +95,7 @@
    - 结果 e4 val top1 **54.64%**（见 §2.3）；模型 `data/nn/bc-model.json`，report `data/nn/bc-model-report.json`；全 val 复测命令 `NODE_OPTIONS=--max-old-space-size=512 pnpm bc:eval -- --split val --policy nn --weights data/nn/bc-model.json --out data/bc/eval-nn.json`。
    - 外部 PyTorch 路线仍可用：`python3 tools/nn/train_bc.py --shards data/nn/shards --out data/nn --card-table data/nn/card_table.json --epochs 12 --batch-size 64`；本机无 torch，仅 `py_compile`/`--dry-run`。
    - 管线冒烟（随机权重，非训练结果）：全 val 6039 样本 0 error、top1 19.64%（draft 31.78% / play 18.39%）、67.9s。
-   - **下一步**：①~~对 Genome v3 做 §2.2 棋力评估~~ 已完成（2026-12-22，e4 对 Genome v3 **15.5%**，0 失败，详见 §2.2）；②~~用修好的反向从零重训~~ 已完成（2026-12-23，全 val 54.13%、对 v3 15.3%，无提升，消融见 §2.2）；③需换路线：自对弈/RL、价值头+搜索、增加人类/BGA 数据或更强训练目标，先小规模对照；④棋力达标才按上线规则更新 chushou（当前不达标，未上线）。
+   - **下一步**：①~~对 Genome v3 做 §2.2 棋力评估~~ 已完成（2026-12-22，e4 对 Genome v3 **15.5%**，0 失败，详见 §2.2）；②~~用修好的反向从零重训~~ 已完成（2026-12-23，全 val 54.13%、对 v3 15.3%，无提升，消融见 §2.2）；③~~价值头 + 一层搜索~~ 已试（2026-12-23，人类/ matchup 两个价值头、topK4 confirm-200 14.25% vs base 15.5%，无提升，见 §2.4）；④需换路线：自对弈/RL、胜率目标/置信门控、2-ply/rollout、增加人类/BGA 数据或更强训练目标，先小规模对照；⑤棋力达标才按上线规则更新 chushou（当前不达标，未上线）。
 4. ~~**评测脚本接入**~~：已完成（2026-12-21）——`bc:eval` 现覆盖 heuristic-v1 / heuristic-v3 / random / greedy / nn，`--weights` 默认 `data/nn/bc-model.json`。
 
 ## 4. 复现与限制

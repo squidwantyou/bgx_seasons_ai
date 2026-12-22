@@ -15,8 +15,10 @@ import { HeuristicPolicyV3 } from '../src/policy/heuristic-v3.js';
 import { RandomLegalPolicy } from '../src/policy/random.js';
 import type { GenomeV3Params } from '../src/policy/schema3.js';
 import type { SeasonsPolicy } from '../src/policy/types.js';
-import { parseNnModelFile } from '../src/nn/model.js';
-import { createNnPolicyFromFile } from '../src/nn/policy.js';
+import { createNnModel, parseNnModelFile } from '../src/nn/model.js';
+import { NnPolicy } from '../src/nn/policy.js';
+import { ValueSearchPolicy } from '../src/policy/value-search.js';
+import { ValueHead, parseValueHeadFile } from '../src/training/value-head.js';
 import { evaluateStrength } from '../src/training/strength-eval.js';
 
 function arg(name: string, fallback: string): string {
@@ -44,12 +46,25 @@ const maxSteps = intArg('--max-steps', 2000);
 const candidatesMode = arg('--candidates', 'v2');
 const draftInfo = !process.argv.includes('--no-draft-info');
 const out = arg('--out', `data/nn/eval-strength-${opponentName}.json`);
+const valueHeadPath = arg('--value-head', '');
+const searchTopK = intArg('--search-topk', 4);
 if (candidatesMode !== 'v1' && candidatesMode !== 'v2') {
   throw new Error('--candidates 只支持 v1 / v2');
 }
 
 const model = parseNnModelFile(JSON.parse(await readFile(weightsPath, 'utf8')) as unknown);
-const candidate = createNnPolicyFromFile(model);
+const nnModel = createNnModel(model.parameters);
+const baseCandidate = new NnPolicy(nnModel);
+const candidate: SeasonsPolicy = valueHeadPath
+  ? new ValueSearchPolicy(
+      baseCandidate,
+      nnModel,
+      new ValueHead(
+        parseValueHeadFile(JSON.parse(await readFile(valueHeadPath, 'utf8')) as unknown),
+      ),
+      { topK: searchTopK },
+    )
+  : baseCandidate;
 const opponent: SeasonsPolicy =
   opponentName === 'random'
     ? new RandomLegalPolicy()
@@ -85,7 +100,13 @@ const summary = evaluateStrength(candidate, opponent, {
   },
 });
 
-const report = { ...summary, weights: weightsPath, candidates: candidatesMode, draftInfo };
+const report = {
+  ...summary,
+  weights: weightsPath,
+  candidates: candidatesMode,
+  draftInfo,
+  ...(valueHeadPath ? { valueHead: valueHeadPath, searchTopK } : {}),
+};
 await mkdir(dirname(out), { recursive: true });
 await writeFile(out, `${JSON.stringify(report, null, 2)}\n`);
 process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);

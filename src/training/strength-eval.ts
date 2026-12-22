@@ -7,10 +7,17 @@
  * - 可选 `draftInfo`：给候选策略接 `DraftKnowledgeBook`，只喂它自己座位的视图，
  *   与 A1 线上客户端收到的可见知识一致（对手策略的 ctx 不变）。
  */
+import type { SeasonsState } from '@bgx/seasons/server/engine';
 import type { SeasonsAction, SeasonsGameView } from '@bgx/seasons/protocol/seasons';
 import { runA2Game } from '../engine/a2.js';
 import { DraftKnowledgeBook } from '../policy/draft-info.js';
-import type { DecisionContext, PolicyDecision, SeasonsPolicy } from '../policy/types.js';
+import {
+  isStateAwarePolicy,
+  type DecisionContext,
+  type PolicyDecision,
+  type SeasonsPolicy,
+  type StateAwarePolicy,
+} from '../policy/types.js';
 
 export interface StrengthEvalOptions {
   readonly games: number;
@@ -92,7 +99,7 @@ function latencySummary(durations: readonly number[]): LatencySummary {
 }
 
 /** Gives the inner policy only the draft knowledge visible from its own seat. */
-class DraftAwarePolicy implements SeasonsPolicy {
+class DraftAwarePolicy implements StateAwarePolicy {
   readonly id: string;
   private readonly book = new DraftKnowledgeBook();
 
@@ -107,6 +114,19 @@ class DraftAwarePolicy implements SeasonsPolicy {
   ): PolicyDecision {
     const draftInfo = this.book.observe(ctx.seat, view);
     return this.inner.decide(view, candidates, { ...ctx, draftInfo });
+  }
+
+  decideWithState(
+    state: SeasonsState,
+    view: SeasonsGameView,
+    candidates: readonly SeasonsAction[],
+    ctx: DecisionContext,
+  ): PolicyDecision {
+    const draftInfo = this.book.observe(ctx.seat, view);
+    const nextCtx = { ...ctx, draftInfo };
+    return isStateAwarePolicy(this.inner)
+      ? this.inner.decideWithState(state, view, candidates, nextCtx)
+      : this.inner.decide(view, candidates, nextCtx);
   }
 }
 
@@ -123,12 +143,22 @@ export function evaluateStrength(
     : candidate;
 
   const durations: number[] = [];
-  const timedCandidate: SeasonsPolicy = {
+  const timedCandidate: StateAwarePolicy = {
     id: candidatePolicy.id,
     decide(view, candidates, ctx) {
       const startedAt = performance.now();
       try {
         return candidatePolicy.decide(view, candidates, ctx);
+      } finally {
+        durations.push(performance.now() - startedAt);
+      }
+    },
+    decideWithState(state, view, candidates, ctx) {
+      const startedAt = performance.now();
+      try {
+        return isStateAwarePolicy(candidatePolicy)
+          ? candidatePolicy.decideWithState(state, view, candidates, ctx)
+          : candidatePolicy.decide(view, candidates, ctx);
       } finally {
         durations.push(performance.now() - startedAt);
       }
@@ -143,7 +173,7 @@ export function evaluateStrength(
 
   for (let i = 0; i < options.games; i += 1) {
     const candidateSeat = i % 2;
-    const duel: SeasonsPolicy = {
+    const duel: StateAwarePolicy = {
       id: `${candidatePolicy.id}-vs-${opponent.id}`,
       decide(view, candidates, ctx) {
         return (ctx.seat === candidateSeat ? timedCandidate : opponent).decide(
@@ -151,6 +181,14 @@ export function evaluateStrength(
           candidates,
           ctx,
         );
+      },
+      decideWithState(state, view, candidates, ctx) {
+        if (ctx.seat === candidateSeat) {
+          return timedCandidate.decideWithState(state, view, candidates, ctx);
+        }
+        return isStateAwarePolicy(opponent)
+          ? opponent.decideWithState(state, view, candidates, ctx)
+          : opponent.decide(view, candidates, ctx);
       },
     };
     try {

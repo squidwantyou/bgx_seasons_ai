@@ -12,7 +12,7 @@ import { createRng } from '../rng.js';
 import { actorOf } from './actor.js';
 import { generateCandidates, stableStringify } from '../policy/candidates.js';
 import { defaultParams, type SeasonsParams } from '../policy/params.js';
-import type { SeasonsPolicy } from '../policy/types.js';
+import { isStateAwarePolicy, type SeasonsPolicy } from '../policy/types.js';
 import type { DecisionTrace } from '../policy/decide.js';
 
 export interface A2RunOptions {
@@ -122,12 +122,17 @@ export function runA2Game(options: A2RunOptions): A2GameResult {
     const isFocus = options.opponent === undefined || actor === focusSeat;
     const decisionPolicy = isFocus ? options.policy : options.opponent;
     if (!decisionPolicy) throw new AppError('ERR_RULES', '缺少对手策略', { seed: options.seed });
-    const decision = decisionPolicy.decide(view, candidates, {
+    const decisionRngSeed = `${options.seed}:policy:${seq}`;
+    const decisionContext = {
       seat: actor,
-      rng: createRng(`${options.seed}:policy:${seq}`),
+      rng: createRng(decisionRngSeed),
       params: isFocus ? params : opponentParams,
       policyId: decisionPolicy.id,
-    });
+      rngSeed: decisionRngSeed,
+    };
+    const decision = isStateAwarePolicy(decisionPolicy)
+      ? decisionPolicy.decideWithState(state, view, candidates, decisionContext)
+      : decisionPolicy.decide(view, candidates, decisionContext);
     if (decision.candidateIndex < 0 || decision.candidateIndex >= candidates.length) {
       throw new AppError('ERR_RULES', '策略返回的 candidateIndex 越界', {
         seed: options.seed,
@@ -150,7 +155,7 @@ export function runA2Game(options: A2RunOptions): A2GameResult {
       view,
       candidates,
       decision,
-      rngSeed: `${options.seed}:policy:${seq}`,
+      rngSeed: decisionRngSeed,
     });
 
     const reduced = seasons.reduce(state, actor, decision.action, {

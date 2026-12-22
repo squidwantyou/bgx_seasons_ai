@@ -9,12 +9,18 @@
  */
 import type { SeasonsAction, SeasonsGameView } from '@bgx/seasons/protocol/seasons';
 import type { SeasonsPolicy, DecisionContext, PolicyDecision } from '../policy/types.js';
-import { encodeAction, encodeState } from './encoder.js';
+import { encodeAction, encodeState, type NnEncodedState } from './encoder.js';
 import { computePhiRule } from './phi-rule.js';
 import type { NnModel, NnModelFile } from './model.js';
 import { createNnModel } from './model.js';
 
 export const NN_POLICY_ID = 'nn' as const;
+
+export interface NnCandidateScores {
+  readonly state: NnEncodedState;
+  readonly scores: readonly number[];
+  readonly bestIndex: number;
+}
 
 export interface NnPolicyOptions {
   /** Defaults to `nn:<cardPoolHash 前 8 位>`. */
@@ -28,11 +34,12 @@ export class NnPolicy implements SeasonsPolicy {
     this.id = options.id ?? `${NN_POLICY_ID}:${model.cardPoolHash.slice(0, 8)}`;
   }
 
-  decide(
+  /** Encode one decision and return every candidate's NN score (also used by search). */
+  scoreCandidates(
     view: SeasonsGameView,
     candidates: readonly SeasonsAction[],
     ctx: DecisionContext,
-  ): PolicyDecision {
+  ): NnCandidateScores {
     if (candidates.length === 0) throw new Error('NnPolicy 收到空候选');
     const state = encodeState(view, ctx.seat, ctx.draftInfo);
     const actions = candidates.map((action) => {
@@ -59,6 +66,17 @@ export class NnPolicy implements SeasonsPolicy {
       bestIndex = 0;
       bestScore = output.scores[0]!;
     }
+    return { state, scores: output.scores, bestIndex };
+  }
+
+  decide(
+    view: SeasonsGameView,
+    candidates: readonly SeasonsAction[],
+    ctx: DecisionContext,
+  ): PolicyDecision {
+    const scored = this.scoreCandidates(view, candidates, ctx);
+    const bestIndex = scored.bestIndex;
+    const bestScore = scored.scores[bestIndex]!;
     return {
       action: candidates[bestIndex]!,
       candidateIndex: bestIndex,

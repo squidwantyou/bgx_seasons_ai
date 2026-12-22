@@ -43,7 +43,9 @@
     "nn:bench": "tsx --tsconfig tsconfig.runtime.json scripts/nn-bench.ts",
     "nn:shards": "tsx --tsconfig tsconfig.runtime.json scripts/export-nn-shards.ts",
     "nn:strength": "tsx --tsconfig tsconfig.runtime.json scripts/evaluate-nn.ts",
-    "bc:train": "tsx --tsconfig tsconfig.runtime.json scripts/train-bc.ts"
+    "bc:train": "tsx --tsconfig tsconfig.runtime.json scripts/train-bc.ts",
+    "value:train": "tsx --tsconfig tsconfig.runtime.json scripts/train-value.ts",
+    "value:matchup": "tsx --tsconfig tsconfig.runtime.json scripts/train-value-matchup.ts"
   },
   "dependencies": {
     "@bgx/game-kit": "link:../boardgamex/packages/game-kit",
