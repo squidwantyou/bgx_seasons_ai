@@ -1,7 +1,7 @@
 # NN 训练接线：训练框架与评估口径（T9.21）
 
 > 2026-12-22 04:00 · 状态：**BC 离线评估 + 棋力评估口径均已落地**（`pnpm bc:eval` / `pnpm nn:strength`），**训练框架已定案**（外部 PyTorch；
-> 本机无 torch/numpy、只有 3.7G 内存，不装重型依赖）。**M0 φ_rule 16 维已完成并对拍**；**M1 特征/token 编码器（TS + Python 镜像）已完成并对拍**；**M1 模型（TS 前向 + Python 参考对拍 + PyTorch 训练侧）已完成、前向性能已优化**；**M2 数据/推理管线已落地并新增纯 TS 训练器**（shard 导出 `pnpm nn:shards`、`NnPolicy` + `bc:eval --policy nn`、`tools/nn/{dataset,train_bc}.py`、`src/training/nn-trainer.ts` + `pnpm bc:train`）；**2026-12-21 本机已跑纯 TS BC 训练**（e1–e5，best e4 val top1 **54.64%**，超过 heuristic-v3 48.17%）；训练器 `player_fc1` 反向维数 bug 已修并加入数值梯度回归。**2026-12-22 棋力评估已落地并跑出 e4 对 Genome v3 的 1000 局结果（**15.5%**，155/1000，远低于 ≥80% 门槛，未上线）**；**2026-12-23 修复后从零重训（5 epoch）全 val 54.13%、对 v3 1000 局 15.3%，无提升；相位消融见 §2.2**。**2026-12-23 04:00 状态价值头 + 一层搜索实验完成：confirm-200 同种子 base 31W/169L（15.5%）vs matchup 价值头 topK4 28W/170L/1D（14.25%），无提升、决策耗时 2.6×；不接入、不部署，见 §2.4**。外部 PyTorch 训练仍保留为参考/备用。
+> 本机无 torch/numpy、只有 3.7G 内存，不装重型依赖）。**M0 φ_rule 16 维已完成并对拍**；**M1 特征/token 编码器（TS + Python 镜像）已完成并对拍**；**M1 模型（TS 前向 + Python 参考对拍 + PyTorch 训练侧）已完成、前向性能已优化**；**M2 数据/推理管线已落地并新增纯 TS 训练器**（shard 导出 `pnpm nn:shards`、`NnPolicy` + `bc:eval --policy nn`、`tools/nn/{dataset,train_bc}.py`、`src/training/nn-trainer.ts` + `pnpm bc:train`）；**2026-12-21 本机已跑纯 TS BC 训练**（e1–e5，best e4 val top1 **54.64%**，超过 heuristic-v3 48.17%）；训练器 `player_fc1` 反向维数 bug 已修并加入数值梯度回归。**2026-12-22 棋力评估已落地并跑出 e4 对 Genome v3 的 1000 局结果（**15.5%**，155/1000，远低于 ≥80% 门槛，未上线）**；**2026-12-23 修复后从零重训（5 epoch）全 val 54.13%、对 v3 1000 局 15.3%，无提升；相位消融见 §2.2**。**2026-12-23 04:00 状态价值头 + 一层搜索实验完成：confirm-200 同种子 base 31W/169L（15.5%）vs matchup 价值头 topK4 28W/170L/1D（14.25%），无提升、决策耗时 2.6×；不接入、不部署，见 §2.4**。**2026-12-24 00:00 教师自我对弈 BC（教师=Genome v3）完成：300 局 56,072 样本，从人类 BC 续训 3 epoch，val top1 73.76%；对 Genome v3 1000 局 275W/723L/1D/1F=27.55%（Wilson [24.87,30.40]），比人类 BC 15.5% 高约 12pp，但仍未达 ≥80% 门槛；且与 2026-12-08 主人裁定「Genome v3 不参与训练/教师/蒸馏」冲突，仅作探索性诊断，不部署、不接入、不沿此正式路线继续，见 §2.5**。外部 PyTorch 训练仍保留为参考/备用。
 
 ## 0. 现阶段产物
 
@@ -21,6 +21,7 @@
 | M2 棋力评估 | `src/training/strength-eval.ts` + `scripts/evaluate-nn.ts`（`pnpm nn:strength`）+ `test/strength-eval.test.ts` + `test/nn-leakage.test.ts` | 1000 局、奇偶换座、Wilson 95% CI、单决策耗时 mean/p50/p95/p99/max；`--candidates v1\|v2`、`--no-draft-info`；隐藏字段哨兵 / rng 扰动 / fairDraftInfo 子集泄漏测试 |
 | 模型规格 | `docs/seasons-ai-nn-architecture.md`（在 `bgx_seasons/docs/games/`） | 架构稿 base 224,852 参数、φ_rule 16 维、token 编码、FiLM、双线性打分头 |
 | 状态价值头 + 一层搜索（实验） | `src/training/value-head.ts`、`src/training/outcomes.ts`、`src/policy/value-search.ts`、`scripts/train-value*.ts`、`test/value-head.test.ts`、`test/value-search.test.ts` | `ValueHead` 128→64→1 MLP 预测归一化终局分差；`ValueSearchPolicy` 对 base NN 的 topK 候选逐个 reduce 后用价值头评估后继（对手视角取负）+ 与 base 分混合；人类 BC 价值头 val corr 0.7708、matchup 分布价值头 val corr 0.5535；confirm-200 搜索 14.25% vs base 15.5%，未提升，未接入 |
+| 教师自我对弈 BC（探索，与 12-08 裁定冲突） | `src/training/teacher-export.ts`、`scripts/export-teacher-shards.ts`、`test/teacher-export.test.ts` | 用 Genome v3 自我对弈 300 局导出 56,072 样本（train 44,734 / val 11,338）；从人类 BC 续训 3 epoch val top1 73.76%；对 v3 1000 局 27.55%（275W/723L/1D/1F）；未达门槛且违反「v3 不当教师」裁定，不部署、不接入、不继续 |
 | 设计稿 | `docs/seasons-ai-nn-design.md`（在 `bgx_seasons/docs/games/`） | v0.2 裁定稿 |
 
 ## 1. 训练框架（定案）
@@ -86,6 +87,17 @@
 - **结论**：一层状态价值搜索在两个训练分布下都不胜任；value corr 0.55 的误差会直接放大成错误改选，且候选集中的 base 最优往往已不差。**不接入 chushou、不部署**；代码保留为实验分支，后续方向：胜率/soft 结果目标、置信门控（仅高价值差时改选）、2-ply/rollout、自对弈/PPO。
 - 验证：`pnpm test` **32 文件 / 159 tests 全过**；typecheck 仅既有 4 文件错误、新文件 0 错；产物在 `data/nn/`（gitignored）。
 
+### 2.5 教师自我对弈 BC（2026-12-24，探索；与 12-08 裁定冲突）
+
+- **动机**：人类 BC（36,797 样本）对 Genome v3 仅 15.5%；价值头+一层搜索 14.25% 无提升。本轮试「蒸馏当前最强手写 AI（Genome v3 / HeuristicPolicyV3）自己的决策」，验证提升空间。
+- **实现**：`src/training/teacher-export.ts`（`buildTeacherSample(trace, draftInfo, meta)` 把 A2 `onDecision` trace 转成 BC v2 样本；`decision.candidateIndex` 与候选结构不一致抛错，非决策动作返回 null；`teacherSplit(index, valEvery)`；`countByPhase`）、`scripts/export-teacher-shards.ts`（`pnpm teacher:shards`，`--games/--seed/--out/--shard-size/--val-every/--max-steps/--champion`；双方 HeuristicPolicyV3，v2 候选，每局一个 `DraftKnowledgeBook`，奇偶换座，整局不跨 shard）、`test/teacher-export.test.ts` 4 例。
+- **数据**：`--games 300 --seed teacher-1` → 299 成功 / 1 失败，56,072 样本；train 44,734/239 局/24 shards，val 11,338/60 局/6 shards；相位 train draft 4,302 / organize 618 / play 39,814，val 1,080/150/10,108。
+- **训练**：`--init data/nn/bc-model.json --epochs 3 --batch-size 64 --lr 1.5e-4 --weight-decay 1e-2 --seed 1`，val top1 e1 **72.56%** / e2 **72.89%** / e3 **73.76%**（draft 95.0% / play 72.3% / organize 20.0%；人类 BC 原 54.64%）。
+- **棋力**：`pnpm nn:strength -- --games 1000 --opponent champion --seed teacher-eval --weights data/nn/teacher-model/bc-model.json`（v2 候选 + draftInfo）：**275 胜 / 723 负 / 1 平 / 1 失败 = 27.55%**（Wilson 95% [24.87, 30.40]），97,468 决策，mean 4.882ms / p50 4.064 / p95 9.525 / p99 19.771 / max 70.718；比人类 BC 的 15.5% 提升约 12pp，但仍远低于 ≥80% 门槛。
+- **结论**：① 教师蒸馏这条方向在 300 局规模已能显著抬棋力（27.55% vs 15.5%），但离门槛还差很远；② 关键问题：**2026-12-08 主人裁定 `Genome v3 太弱，不参与训练、不当教师`（只作验收基线）**，本实验用 v3 当教师与之冲突，**仅作探索性诊断**；是否放宽由主人重新裁定，在此之前不部署、不接入 chushou、不沿此路线继续正式推进。
+- 验证：AI 仓 **33 文件 / 163 tests 全过**；typecheck 仅既有 4 文件错误、新文件 0 错；`@bgx/seasons` 1536 tests 全过。模型/数据/评估 JSON 在 `data/nn/`（gitignored）。
+- 其他：训练数据生成 299/300 成功，1 局失败原因未追查（stderr 未捕获）；若未来扩大生成需补可定位的失败日志。
+
 ## 3. 下一步
 
 1. ~~**M1 特征编码器**~~：已完成（2026-12-19）——`src/nn/{card-table,encoder}.ts` + `scripts/nn_encoder.py` + `scripts/export-nn-card-table.ts`；`test/nn-encoder.test.ts` 对拍 40 个随机 A2 局面（draft/play/choice、2p/4p、含 fairDraftInfo 非空知识）逐字段一致。
@@ -95,7 +107,7 @@
    - 结果 e4 val top1 **54.64%**（见 §2.3）；模型 `data/nn/bc-model.json`，report `data/nn/bc-model-report.json`；全 val 复测命令 `NODE_OPTIONS=--max-old-space-size=512 pnpm bc:eval -- --split val --policy nn --weights data/nn/bc-model.json --out data/bc/eval-nn.json`。
    - 外部 PyTorch 路线仍可用：`python3 tools/nn/train_bc.py --shards data/nn/shards --out data/nn --card-table data/nn/card_table.json --epochs 12 --batch-size 64`；本机无 torch，仅 `py_compile`/`--dry-run`。
    - 管线冒烟（随机权重，非训练结果）：全 val 6039 样本 0 error、top1 19.64%（draft 31.78% / play 18.39%）、67.9s。
-   - **下一步**：①~~对 Genome v3 做 §2.2 棋力评估~~ 已完成（2026-12-22，e4 对 Genome v3 **15.5%**，0 失败，详见 §2.2）；②~~用修好的反向从零重训~~ 已完成（2026-12-23，全 val 54.13%、对 v3 15.3%，无提升，消融见 §2.2）；③~~价值头 + 一层搜索~~ 已试（2026-12-23，人类/ matchup 两个价值头、topK4 confirm-200 14.25% vs base 15.5%，无提升，见 §2.4）；④需换路线：自对弈/RL、胜率目标/置信门控、2-ply/rollout、增加人类/BGA 数据或更强训练目标，先小规模对照；⑤棋力达标才按上线规则更新 chushou（当前不达标，未上线）。
+   - **下一步**：①~~对 Genome v3 做 §2.2 棋力评估~~ 已完成（2026-12-22，e4 对 Genome v3 **15.5%**，0 失败，详见 §2.2）；②~~用修好的反向从零重训~~ 已完成（2026-12-23，全 val 54.13%、对 v3 15.3%，无提升，消融见 §2.2）；③~~价值头 + 一层搜索~~ 已试（2026-12-23，人类/ matchup 两个价值头、topK4 confirm-200 14.25% vs base 15.5%，无提升，见 §2.4）；④~~教师自我对弈 BC~~ 已试（2026-12-24，300 局蒸馏 Genome v3；val top1 73.76%，对 v3 1000 局 27.55%，比 15.5% +12pp；但用 v3 当教师与 12-08 裁定冲突，仅探索性诊断、不部署不继续，见 §2.5）；⑤需沿不依赖 v3 当教师的路线：自对弈/RL（用人类数据或 NN 自己当教师，不看 v3 标签）、胜率目标/置信门控、2-ply/rollout、增加人类/BGA 数据或更强训练目标，先小规模对照；⑥棋力达标才按上线规则更新 chushou（当前不达标，未上线）。
 4. ~~**评测脚本接入**~~：已完成（2026-12-21）——`bc:eval` 现覆盖 heuristic-v1 / heuristic-v3 / random / greedy / nn，`--weights` 默认 `data/nn/bc-model.json`。
 
 ## 4. 复现与限制
