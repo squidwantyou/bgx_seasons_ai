@@ -47,6 +47,7 @@ const candidatesMode = arg('--candidates', 'v2');
 const draftInfo = !process.argv.includes('--no-draft-info');
 const out = arg('--out', `data/nn/eval-strength-${opponentName}.json`);
 const valueHeadPath = arg('--value-head', '');
+const outGames = arg('--out-games', '');
 const searchTopK = intArg('--search-topk', 4);
 if (candidatesMode !== 'v1' && candidatesMode !== 'v2') {
   throw new Error('--candidates 只支持 v1 / v2');
@@ -82,6 +83,7 @@ process.stderr.write(
 );
 
 const lastProgress = { at: 0 };
+const gameOutcomes: Array<{ index: number; outcome: string; detail: string }> = [];
 const summary = evaluateStrength(candidate, opponent, {
   games,
   seed,
@@ -89,6 +91,7 @@ const summary = evaluateStrength(candidate, opponent, {
   ...(candidatesMode === 'v2' ? { candidateGenerator: generateActionsV2 } : {}),
   draftInfo,
   onGame(index, outcome, detail) {
+    gameOutcomes.push({ index, outcome, detail });
     if (index === 0 || (index + 1) % 25 === 0 || index === games - 1) {
       const elapsed = (performance.now() - lastProgress.at) / 1000;
       lastProgress.at = performance.now();
@@ -108,5 +111,12 @@ const report = {
   ...(valueHeadPath ? { valueHead: valueHeadPath, searchTopK } : {}),
 };
 await mkdir(dirname(out), { recursive: true });
+if (outGames) {
+  await mkdir(dirname(outGames), { recursive: true });
+  await writeFile(
+    outGames,
+    `${gameOutcomes.map((game) => JSON.stringify(game)).join('\n')}\n`,
+  );
+}
 await writeFile(out, `${JSON.stringify(report, null, 2)}\n`);
 process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);

@@ -23,19 +23,21 @@ export interface TeacherSampleMeta {
 }
 
 /**
- * Convert one teacher decision trace into a BC sample. Returns null for
- * bookkeeping actions (resign/undo/console) that are never imitated.
+ * Convert one decision trace into a BC sample. Shared by the teacher export
+ * and the self-play export; returns null for bookkeeping actions
+ * (resign/undo/console) that are never imitated.
  */
-export function buildTeacherSample(
+export function buildPolicySample(
   trace: DecisionTrace,
   draftInfo: FairDraftInfo,
   meta: TeacherSampleMeta,
+  label = 'policy',
 ): BcSample | null {
   const index = trace.decision.candidateIndex;
   const action = trace.candidates[index];
   if (action === undefined || JSON.stringify(action) !== JSON.stringify(trace.decision.action)) {
     throw new Error(
-      `teacher export: decision action does not match candidate ${index} ` +
+      `${label} export: decision action does not match candidate ${index} ` +
         `at seed=${trace.seed} seq=${trace.seq}`,
     );
   }
@@ -60,6 +62,15 @@ export function buildTeacherSample(
     matchKind: 'exact',
     forced: false,
   };
+}
+
+/** Convert one teacher (HeuristicPolicyV3) decision trace into a BC sample. */
+export function buildTeacherSample(
+  trace: DecisionTrace,
+  draftInfo: FairDraftInfo,
+  meta: TeacherSampleMeta,
+): BcSample | null {
+  return buildPolicySample(trace, draftInfo, meta, 'teacher');
 }
 
 /** Inclusive-start / exclusive-end helper for the train/val game split. */

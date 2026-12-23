@@ -43,6 +43,7 @@
     "nn:bench": "tsx --tsconfig tsconfig.runtime.json scripts/nn-bench.ts",
     "nn:shards": "tsx --tsconfig tsconfig.runtime.json scripts/export-nn-shards.ts",
     "teacher:shards": "tsx --tsconfig tsconfig.runtime.json scripts/export-teacher-shards.ts",
+    "selfplay:shards": "tsx --tsconfig tsconfig.runtime.json scripts/export-selfplay-shards.ts",
     "nn:strength": "tsx --tsconfig tsconfig.runtime.json scripts/evaluate-nn.ts",
     "bc:train": "tsx --tsconfig tsconfig.runtime.json scripts/train-bc.ts",
     "value:train": "tsx --tsconfig tsconfig.runtime.json scripts/train-value.ts",
