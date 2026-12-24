@@ -129,6 +129,10 @@ def collate_batch(records: Sequence[dict[str, Any]], card_table: dict[str, Any])
     batch["phase_index"] = torch.tensor(
         [PHASES.get(str(r.get("phase")), 3) for r in records], dtype=torch.long
     )
+    # 自对弈样本带 `labelReward`（行动者视角终局分差）；人类/教师样本缺省 0。
+    batch["label_reward"] = torch.tensor(
+        [float(r.get("labelReward", 0.0)) for r in records], dtype=torch.float32
+    )
     return batch
 
 

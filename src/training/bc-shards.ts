@@ -7,7 +7,8 @@
  * `scripts/export-nn-shards.ts` (TS) and `tools/nn/dataset.py` (Python):
  *
  *   { version, encoderVersion, cardPoolHash, phase, matchId, seat, seq,
- *     split, playerCount, matchKind, humanIndex, state, actions }
+ *     split, playerCount, matchKind, humanIndex, state, actions,
+ *     labelReward? }
  *
  * `state` is `NnEncodedState` and `actions` is `NnEncodedAction[]` from
  * `src/nn/encoder.ts`, so both sides feed the same tensors into the model.
@@ -35,10 +36,20 @@ export interface BcShardRecord {
   readonly humanIndex: number;
   readonly state: NnEncodedState;
   readonly actions: NnEncodedAction[];
+  /**
+   * 自对弈样本的终局分差（行动者座位视角：自己终局分 − 其余座位平均分）。
+   * 人类/教师 BC 样本不带该字段；训练器据此做优势加权（AWR）。
+   */
+  readonly labelReward?: number;
+}
+
+export interface BcShardRecordExtras {
+  /** 自对弈样本的终局分差（行动者座位视角）；不传则写普通 BC 记录。 */
+  readonly labelReward?: number;
 }
 
 /** Encode one exported BC sample into a training record. */
-export function encodeBcShardRecord(sample: BcSample): BcShardRecord {
+export function encodeBcShardRecord(sample: BcSample, extras: BcShardRecordExtras = {}): BcShardRecord {
   if (!Number.isInteger(sample.humanIndex) || sample.humanIndex < 0 || sample.humanIndex >= sample.candidates.length) {
     throw new Error(`bc shard: invalid humanIndex ${sample.humanIndex} for ${sample.candidates.length} candidates`);
   }
@@ -62,6 +73,7 @@ export function encodeBcShardRecord(sample: BcSample): BcShardRecord {
     humanIndex: sample.humanIndex,
     state: encoded.state,
     actions: encoded.actions,
+    ...(extras.labelReward !== undefined ? { labelReward: extras.labelReward } : {}),
   };
 }
 

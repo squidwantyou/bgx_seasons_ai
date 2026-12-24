@@ -1,15 +1,21 @@
 /**
- * NN self-play winner-imitation shards (T9.21).
+ * NN self-play shards (T9.21): winner imitation or advantage-weighted RL data.
  *
  * Usage:
  *   pnpm selfplay:shards -- --games 300 --seed selfplay-1 \
  *     --weights data/nn/bc-model.json --out data/nn/selfplay-shards
+ *   pnpm selfplay:shards -- --games 300 --seed awr-1 --all \
+ *     --top-k 2 --temperature 1 --weights data/nn/bc-model.json \
+ *     --out data/nn/selfplay-awr-shards
  *
  * Both seats play the NN policy (v2 candidates + visible draft knowledge).
- * Only the winning side's decisions become labels (`--all` keeps both sides
- * for an ablation). No Genome v3 labels are involved: the champion is only
- * used later as an evaluation baseline. Records reuse the `BcShardRecord`
- * contract so `bc:train` needs no changes.
+ * Without `--all` only the winning side's decisions become labels; with
+ * `--all` both sides are kept and every record carries `labelReward` (the
+ * acting seat's final score margin) for AWR/REINFORCE training.
+ * `--top-k/--temperature` turn on softmax sampling over the top-k candidates
+ * (default 1/1 = deterministic argmax, the old behavior). No Genome v3
+ * labels are involved: the champion is only used later as an evaluation
+ * baseline. Records reuse the `BcShardRecord` contract.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,6 +37,7 @@ import { NN_ENCODER_VERSION } from '../src/nn/encoder.js';
 import { nnCardTable } from '../src/nn/card-table.js';
 import { parseNnModelFile } from '../src/nn/model.js';
 import { createNnPolicyFromFile } from '../src/nn/policy.js';
+import type { NnPolicy } from '../src/nn/policy.js';
 
 function arg(name: string, fallback?: string): string | undefined {
   const index = process.argv.indexOf(`--${name}`);
@@ -82,6 +89,56 @@ function flush(outDir: string, split: BcSplit, state: SplitState): void {
   state.current = null;
 }
 
+/**
+ * 可选的探索采样：取 NN 分数 top-k 候选，按 softmax(scores/T) 采样。
+ * topK <= 1 或 temperature <= 0 时退化为确定性 argmax（与旧行为一致）。
+ * 确定性策略的自对弈只会复现同一动作，加了探索才能让 AWR/REINFORCE 有信号。
+ */
+class SamplingNnPolicy implements SeasonsPolicy {
+  readonly id: string;
+
+  constructor(
+    private readonly inner: NnPolicy,
+    private readonly topK: number,
+    private readonly temperature: number,
+  ) {
+    this.id = inner.id;
+  }
+
+  decide(
+    view: Parameters<SeasonsPolicy['decide']>[0],
+    candidates: Parameters<SeasonsPolicy['decide']>[1],
+    ctx: Parameters<SeasonsPolicy['decide']>[2],
+  ) {
+    if (this.topK <= 1 || this.temperature <= 0) return this.inner.decide(view, candidates, ctx);
+    const scored = this.inner.scoreCandidates(view, candidates, ctx);
+    const ranked = scored.scores
+      .map((score, index) => ({ score, index }))
+      .filter((entry) => Number.isFinite(entry.score))
+      .sort((a, b) => (b.score - a.score) || (a.index - b.index));
+    if (ranked.length === 0) return this.inner.decide(view, candidates, ctx);
+    const top = ranked.slice(0, Math.min(this.topK, ranked.length));
+    const best = top[0]!.score;
+    const weights = top.map((entry) => Math.exp((entry.score - best) / this.temperature));
+    const total = weights.reduce((sum, weight) => sum + weight, 0);
+    let cursor = ctx.rng.next() * total;
+    let chosen = top[top.length - 1]!.index;
+    for (let i = 0; i < top.length; i += 1) {
+      cursor -= weights[i]!;
+      if (cursor <= 0) {
+        chosen = top[i]!.index;
+        break;
+      }
+    }
+    return {
+      action: candidates[chosen]!,
+      candidateIndex: chosen,
+      score: scored.scores[chosen]!,
+      reason: `nn-sample k=${top.length} T=${this.temperature} score=${scored.scores[chosen]!.toFixed(4)}`,
+    };
+  }
+}
+
 /** Feed each seat only the draft knowledge visible from its own view. */
 class DraftAwareSelfPlayPolicy implements SeasonsPolicy {
   readonly id: string;
@@ -113,10 +170,17 @@ async function main(): Promise<void> {
   const maxSteps = intArg('max-steps', 2000);
   const weightsPath = path.resolve(arg('weights', 'data/nn/bc-model.json')!);
   const keepAll = process.argv.includes('--all');
+  const topK = intArg('top-k', 1);
+  const temperature = Number(arg('temperature', '1'));
+  if (!Number.isFinite(temperature) || temperature < 0) {
+    throw new Error(`--temperature must be a non-negative number: ${arg('temperature')}`);
+  }
 
   const file = parseNnModelFile(JSON.parse(await fs.promises.readFile(weightsPath, 'utf8')) as unknown);
   const nn = createNnPolicyFromFile(file);
+  const policyImpl = new SamplingNnPolicy(nn, topK, temperature);
   const engineFingerprint = `selfplay:${nn.id}:${seed}`;
+  const samplingLabel = (topK > 1 && temperature > 0 ? `:k${topK}:t${temperature}` : '');
 
   fs.mkdirSync(outDir, { recursive: true });
   for (const name of fs.readdirSync(outDir)) {
@@ -141,7 +205,7 @@ async function main(): Promise<void> {
     const split = selfPlaySplit(i, valEvery);
     const matchId = `${seed}:game:${i}`;
     const books = new Map<number, DraftKnowledgeBook>();
-    const policy = new DraftAwareSelfPlayPolicy(nn, books);
+    const policy = new DraftAwareSelfPlayPolicy(policyImpl, books);
     const samples: BcSample[] = [];
     try {
       const result = runA2Game({
@@ -163,13 +227,15 @@ async function main(): Promise<void> {
         },
       });
       steps += result.steps;
-      if (result.winner === null) {
-        draws += 1;
-        continue;
-      }
-      winnerSeats[String(result.winner)] = (winnerSeats[String(result.winner)] ?? 0) + 1;
-      const kept = keepAll ? samples : selectWinnerSamples(samples, result.winner);
-      const records: BcShardRecord[] = kept.map((sample) => encodeBcShardRecord(sample));
+      if (result.winner === null) draws += 1;
+      else winnerSeats[String(result.winner)] = (winnerSeats[String(result.winner)] ?? 0) + 1;
+      const kept = keepAll ? samples : (result.winner === null ? [] : selectWinnerSamples(samples, result.winner));
+      const totalScore = result.scores.reduce((sum, score) => sum + score, 0);
+      const records: BcShardRecord[] = kept.map((sample) => {
+        const own = result.scores[sample.metadata.seat] ?? 0;
+        const others = result.scores.length > 1 ? (totalScore - own) / (result.scores.length - 1) : 0;
+        return encodeBcShardRecord(sample, { labelReward: own - others });
+      });
       decisions += records.length;
       const state = states[split];
       if (state.current && state.current.samples + records.length > shardSize) {
@@ -214,8 +280,9 @@ async function main(): Promise<void> {
     encoderVersion: NN_ENCODER_VERSION,
     cardPoolHash: nnCardTable().cardPoolHash,
     shardSize,
-    input: `selfplay:${nn.id}:${seed}${keepAll ? ':all' : ':winner'}`,
+    input: `selfplay:${nn.id}:${seed}${keepAll ? ':all' : ':winner'}${samplingLabel}`,
     weights: path.relative(process.cwd(), weightsPath),
+    sampling: { topK, temperature },
     totals: {
       samples: states.train.samples + states.val.samples,
       matches: states.train.matches + states.val.matches,
@@ -237,6 +304,7 @@ async function main(): Promise<void> {
     seconds: (performance.now() - startedAt) / 1000,
     out: outDir,
     totals: manifest.totals,
+    sampling: { topK, temperature },
   };
   process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
   if (failures > 0 && games - failures === 0) throw new Error('all self-play games failed');

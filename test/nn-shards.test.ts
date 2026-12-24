@@ -86,6 +86,12 @@ describe('M2 BC shard', () => {
     );
   });
 
+  it('carries labelReward only when provided (AWR self-play)', () => {
+    const sample = draftSample({ matchId: 'm-awr' });
+    expect(encodeBcShardRecord(sample).labelReward).toBeUndefined();
+    expect(encodeBcShardRecord(sample, { labelReward: 12.5 }).labelReward).toBe(12.5);
+  });
+
   it('shardFileName is deterministic and zero-padded', () => {
     expect(shardFileName('train', 0)).toBe('train-00000.jsonl.gz');
     expect(shardFileName('val', 12)).toBe('val-00012.jsonl.gz');

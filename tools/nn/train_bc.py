@@ -14,6 +14,9 @@ Loss: cross-entropy over the candidate action scores (masked), exactly the
 ranking the online policy uses (`NnPolicy.decide` picks argmax score), plus a
 small value auxiliary head trained to the binary outcome when the record's
 `view.scores`/outcome data is available (optional; skipped if absent).
+`--advantage-scale τ` switches to advantage-weighted regression (AWR):
+weight = exp(clamp((labelReward - baseline)/τ, -8, 8)), used for self-play
+records that carry a final score margin per decision.
 
 Output layout (default):
     data/nn/bc-model.json      engine-readable weights (export_weight_file)
@@ -138,6 +141,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                         help="warm-start from an exported weight file (e.g. a previous bc-model.json)")
     parser.add_argument("--cache-shards", type=int, default=0,
                         help="number of shards kept in memory (default 0 = all; random order needs this)")
+    parser.add_argument("--advantage-scale", type=float, default=0.0,
+                        help="AWR 温度 τ：loss 权重 = exp(clamp((labelReward - baseline)/τ, -8, 8))；0 = 普通 CE")
+    parser.add_argument("--reward-baseline", type=float, default=None,
+                        help="优势基线；默认按 train split 的 labelReward 均值")
     parser.add_argument("--dry-run", action="store_true", help="validate shards and exit")
     args = parser.parse_args(argv)
 
@@ -176,6 +183,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     train_indices = list(range(min(len(train_set), args.limit_train or len(train_set))))
     val_indices = list(range(min(len(val_set), args.limit_val or len(val_set))))
+    reward_baseline = 0.0
+    if args.advantage_scale > 0:
+        if args.reward_baseline is not None:
+            reward_baseline = float(args.reward_baseline)
+        else:
+            total_reward = 0.0
+            for index in train_indices:
+                total_reward += float(train_set[index].get("labelReward", 0.0))
+            reward_baseline = total_reward / max(1, len(train_indices))
     rng = torch.Generator()
     rng.manual_seed(args.seed)
 
@@ -205,7 +221,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             optimizer.zero_grad(set_to_none=True)
             output = model.forward(batch)
             scores = output["scores"].masked_fill(~batch["action_mask"], float("-inf"))
-            loss = torch.nn.functional.cross_entropy(scores, batch["human_index"])
+            if args.advantage_scale > 0:
+                weights = torch.exp(torch.clamp(
+                    (batch["label_reward"] - reward_baseline) / args.advantage_scale, -8.0, 8.0))
+                per_sample = torch.nn.functional.cross_entropy(
+                    scores, batch["human_index"], reduction="none")
+                loss = (per_sample * weights).sum() / weights.sum().clamp_min(1e-8)
+            else:
+                loss = torch.nn.functional.cross_entropy(scores, batch["human_index"])
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optimizer.step()
@@ -248,6 +271,43 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.patience and stale_epochs >= args.patience and len(history) >= 2:
             break
 
+    final_saved = False
+    if best_epoch < 0:
+        # `--eval-every 0`（不跑 val）时以前什么都不写盘；现在落盘最后一轮权重。
+        best_epoch = args.epochs
+        best_top1 = None
+        final_saved = True
+        torch.save({"state_dict": model.state_dict(), "epoch": args.epochs,
+                    "cardPoolHash": manifest.get("cardPoolHash")}, pt_path)
+        payload = model.export_weight_file(
+            manifest["cardPoolHash"],
+            {"source": "bc", "epoch": args.epochs, "valTop1": None,
+             "seed": args.seed, "finalSaved": True},
+        )
+        json_path.write_text(
+            json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+            encoding="utf-8",
+        )
+
+    # 最终 epoch 的权重大概率不是 val top1 最优的那个：AWR/RL 目标下 val top1
+    # 不再代表棋力，所以无论 best 选在哪一轮，都另外落一份「最终权重」供评估。
+    final_weights_path = out_dir / "bc-model-final.json"
+    final_pt_path = out_dir / "bc-model-final.pt"
+    last_val = history[-1].get("val", {}) if history else {}
+    final_top1 = last_val.get("top1") if isinstance(last_val, dict) else None
+    final_epoch = history[-1].get("epoch", args.epochs) if history else args.epochs
+    torch.save({"state_dict": model.state_dict(), "epoch": final_epoch,
+                "cardPoolHash": manifest.get("cardPoolHash")}, final_pt_path)
+    final_payload = model.export_weight_file(
+        manifest["cardPoolHash"],
+        {"source": "bc", "epoch": final_epoch, "valTop1": final_top1,
+         "seed": args.seed, "final": True},
+    )
+    final_weights_path.write_text(
+        json.dumps(final_payload, ensure_ascii=False, separators=(",", ":")),
+        encoding="utf-8",
+    )
+
     report = {
         "shards": str(args.shards),
         "init": args.init or None,
@@ -257,12 +317,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         "epochs": args.epochs,
         "batchSize": args.batch_size,
         "lr": args.lr,
+        "advantageScale": args.advantage_scale,
+        "rewardBaseline": reward_baseline,
         "bestEpoch": best_epoch,
         "bestValTop1": best_top1,
+        "finalSaved": final_saved,
+        "finalEpoch": final_epoch,
+        "finalValTop1": final_top1,
         "seconds": round(time.time() - started, 2),
         "modelParams": int(sum(p.numel() for p in model.parameters())),
         "history": history,
-        "artifacts": {"weights": str(json_path), "checkpoint": str(pt_path)},
+        "artifacts": {
+            "weights": str(json_path),
+            "checkpoint": str(pt_path),
+            "finalWeights": str(final_weights_path),
+            "finalCheckpoint": str(final_pt_path),
+        },
     }
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({"bestEpoch": best_epoch, "bestValTop1": best_top1,
