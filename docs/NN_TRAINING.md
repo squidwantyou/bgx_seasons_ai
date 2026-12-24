@@ -143,3 +143,11 @@
 - M2 训练复测模板（外部 PyTorch）：`python3 tools/nn/train_bc.py --shards data/nn/shards --out data/nn --card-table data/nn/card_table.json --epochs 12 --batch-size 64` → 回传 `data/nn/bc-model.json` → `NODE_OPTIONS=--max-old-space-size=512 pnpm bc:eval -- --split val --policy nn --weights data/nn/bc-model.json --out data/bc/eval-nn.json`。
 - M1 模型对拍 fixture 生成沿用 `test/nn-encoder.test.ts` 的 `collectFixtureSamples` + `encodeSample`；真实样本 6 个（3 draft/3 play）、随机合成 100 组，容差 1e-5。
 - 权重文件 JSON 结构 `{version, cardPoolHash, config, metadata, parameters:{name:{shape,data}}}`；`buildNnModelFile()` 用 float32 写出，`parseNnModelFile()` 校验参数名/形状/长度。
+
+## 5. 外部训练机 af3（夜间可用）
+
+- 2026-12-24 16:15 主人配置：本机 `ssh af3`（~/.ssh/config，用户 `qyfu2`）可登录；**晚间可用、白天不要挤占**（优先 23:00 / 04:00 班）。
+- 规格：NVIDIA A10G 24GB、16 vCPU、62GB 内存、1TB 盘（约 424GB 空闲）、Amazon Linux 2023；无 sudo。
+- 当前环境：Python 3.9.20、micromamba base（`/home/qyfu2/micromamba`，micromamba 在 `~/.local/bin/micromamba`）、**无 torch、无 numpy**。
+- 计划：夜间先在 af3 建 micromamba env 装 `torch`（CUDA 版）+ `numpy`，先跑 `tools/nn/model.py` 与 `scripts/nn_model_ref.py` 对拍、`tools/nn/dataset.py --validate`，再迁 PyTorch 训练；代码同步可用 `rsync`（不占本机训练内存）。装好后把环境名/版本写回本节。
+- 约束：af3 无 sudo；白天不使用（只做必要轻量查询），大训练与安装放夜间。
