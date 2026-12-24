@@ -151,3 +151,4 @@
 - 当前环境：Python 3.9.20、micromamba base（`/home/qyfu2/micromamba`，micromamba 在 `~/.local/bin/micromamba`）、**无 torch、无 numpy**。
 - 计划：夜间先在 af3 建 micromamba env 装 `torch`（CUDA 版）+ `numpy`，先跑 `tools/nn/model.py` 与 `scripts/nn_model_ref.py` 对拍、`tools/nn/dataset.py --validate`，再迁 PyTorch 训练；代码同步可用 `rsync`（不占本机训练内存）。装好后把环境名/版本写回本节。
 - 约束：af3 无 sudo；白天不使用（只做必要轻量查询），大训练与安装放夜间。
+- af3 有时会关机；`ssh` 连不上时跳过，不反复重试/不尝试唤醒，改用本机小规模实验，并在工作日志记一笔。
