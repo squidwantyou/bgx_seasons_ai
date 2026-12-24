@@ -60,6 +60,11 @@ class NnBcDataset:
     """Indexable BC shard dataset with a small shard-content LRU cache."""
 
     def __init__(self, shard_dir: str | Path, split: str, cache_size: int = 2) -> None:
+        """cache_size: 同时在内存里缓存的 shard 数；<= 0 表示缓存全部 shard。
+
+        训练时数据按随机顺序遍历，shard 缓存太小会让每个 batch 反复重解压/解析
+        几乎全部 shard（纯 Python 解析很慢）；训练机内存充足时应传 0。
+        """
         if split not in SPLITS:
             raise ValueError(f"split 只能是 {SPLITS}：{split}")
         self.shard_dir = Path(shard_dir)
@@ -77,7 +82,7 @@ class NnBcDataset:
             )
         self._ends = _cumulative_ends(self)
         self._cache: "OrderedDict[int, list[dict[str, Any]]]" = OrderedDict()
-        self._cache_size = max(1, cache_size)
+        self._cache_size = int(cache_size)  # <= 0: cache everything
 
     def __len__(self) -> int:
         return self.total
@@ -92,7 +97,7 @@ class NnBcDataset:
                 f"{self.shard_files[shard_index].name}: {len(records)} records vs manifest {self.counts[shard_index]}"
             )
         self._cache[shard_index] = records
-        if len(self._cache) > self._cache_size:
+        if self._cache_size > 0 and len(self._cache) > self._cache_size:
             self._cache.popitem(last=False)
         return records
 

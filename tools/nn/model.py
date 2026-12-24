@@ -512,9 +512,9 @@ class NnModel(nn.Module):
         valid_float = valid_refs.unsqueeze(-1).to(dtype)
         ref_counts = valid_float.sum(dim=2)
         reference_mean = (gathered * valid_float).sum(dim=2) / ref_counts.clamp(min=1)
-        reference_mean = torch.where(ref_counts.unsqueeze(-1) > 0, reference_mean, torch.zeros_like(reference_mean))
+        reference_mean = torch.where(ref_counts > 0, reference_mean, torch.zeros_like(reference_mean))
         reference_max = gathered.masked_fill(~valid_refs.unsqueeze(-1), float("-inf")).max(dim=2).values
-        reference_max = torch.where(ref_counts.unsqueeze(-1) > 0, reference_max, torch.zeros_like(reference_max))
+        reference_max = torch.where(ref_counts > 0, reference_max, torch.zeros_like(reference_max))
         reference = torch.cat([reference_mean, reference_max], dim=-1)
 
         action_input = torch.cat([type_embedding, reference, action_params, action_phi], dim=-1)

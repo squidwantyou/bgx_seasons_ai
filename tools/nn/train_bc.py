@@ -134,12 +134,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--num-workers", type=int, default=0)
     parser.add_argument("--patience", type=int, default=4,
                         help="early stop after N epochs without val improvement (0 = off)")
+    parser.add_argument("--init", default="",
+                        help="warm-start from an exported weight file (e.g. a previous bc-model.json)")
+    parser.add_argument("--cache-shards", type=int, default=0,
+                        help="number of shards kept in memory (default 0 = all; random order needs this)")
     parser.add_argument("--dry-run", action="store_true", help="validate shards and exit")
     args = parser.parse_args(argv)
 
     # Validate + load first so a bad shard fails before touching torch.
-    train_set = NnBcDataset(args.shards, "train")
-    val_set = NnBcDataset(args.shards, "val")
+    train_set = NnBcDataset(args.shards, "train", cache_size=args.cache_shards)
+    val_set = NnBcDataset(args.shards, "val", cache_size=args.cache_shards)
     card_table = load_card_table(args.card_table)
     manifest = train_set.manifest
     if card_table.get("cardPoolHash") != manifest.get("cardPoolHash"):
@@ -166,6 +170,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     device = torch.device(args.device)
     model = build_model(card_table, device, args.seed)
+    if args.init:
+        payload = json.loads(Path(args.init).read_text(encoding="utf-8"))
+        model = NnModel.from_weight_payload(payload, card_table, dtype=torch.float32, device=device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     train_indices = list(range(min(len(train_set), args.limit_train or len(train_set))))
     val_indices = list(range(min(len(val_set), args.limit_val or len(val_set))))
@@ -243,6 +250,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     report = {
         "shards": str(args.shards),
+        "init": args.init or None,
         "cardPoolHash": manifest.get("cardPoolHash"),
         "trainSamples": len(train_indices),
         "valSamples": len(val_indices),
