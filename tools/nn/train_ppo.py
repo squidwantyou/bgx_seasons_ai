@@ -29,6 +29,11 @@ Objective (per decision, no multi-step bootstrap; terminal reward only):
 rewards are standardised by the train-split mean/std of `--reward`
 (score = terminal margin, win = +1/-1/0, mixed = average of both z-scores).
 
+Optional human-data mix: `--bc-shards DIR --bc-coef 0.25` adds a masked
+cross-entropy auxiliary loss on a separate human BC shard batch (no PPO ratio
+or value term for those records), keeping the policy anchored to human play
+while it optimises the self-play PPO objective.
+
 The exported weights keep the engine's model format (`tools/nn/model.py`
 `export_weight_file`) and stay usable by `NnPolicy.decide` (argmax over all
 candidates).  PPO val top-1 is only an imitation diagnostic, not strength:
@@ -304,6 +309,12 @@ def evaluate(
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="PPO-clip trainer for the Seasons NN policy")
     parser.add_argument("--shards", default="data/nn/selfplay-awr-shards")
+    parser.add_argument("--bc-shards", default="",
+                        help="optional human BC shard dir for an auxiliary CE loss")
+    parser.add_argument("--bc-coef", type=float, default=0.0,
+                        help="weight of the auxiliary human BC CE loss (0 = disabled)")
+    parser.add_argument("--bc-batch-size", type=int, default=0,
+                        help="human BC batch size (0 = --batch-size)")
     parser.add_argument("--out", default="data/nn/ppo-model")
     parser.add_argument("--card-table", default="data/nn/card_table.json")
     parser.add_argument("--init", default="",
@@ -342,6 +353,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     train_set = NnBcDataset(args.shards, "train", cache_size=args.cache_shards)
     val_set = NnBcDataset(args.shards, "val", cache_size=args.cache_shards)
     card_table = load_card_table(args.card_table)
+    bc_set = None
+    if args.bc_shards and args.bc_coef > 0.0:
+        bc_set = NnBcDataset(args.bc_shards, "train", cache_size=args.cache_shards)
+        if card_table.get("cardPoolHash") != bc_set.manifest.get("cardPoolHash"):
+            raise SystemExit(
+                f"card table cardPoolHash {card_table.get('cardPoolHash')} != BC shard manifest "
+                f"{bc_set.manifest.get('cardPoolHash')}"
+            )
+    bc_batch_size = args.bc_batch_size if args.bc_batch_size > 0 else args.batch_size
     manifest = train_set.manifest
     if card_table.get("cardPoolHash") != manifest.get("cardPoolHash"):
         raise SystemExit(
@@ -368,6 +388,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             "behaviorTopK": old_topk,
             "behaviorTemperature": old_temp,
             "reward": args.reward,
+            "bcShards": args.bc_shards or None,
+            "bcCoef": args.bc_coef,
+            "bcTrainSamples": len(bc_set) if bc_set is not None else 0,
         }, ensure_ascii=False, indent=2))
         return 0
 
@@ -439,10 +462,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         model.train()
         epoch_started = time.time()
         order = torch.randperm(len(train_indices), generator=rng).tolist()
+        bc_order = torch.randperm(len(bc_set), generator=rng).tolist() if bc_set is not None else []
+        bc_ptr = 0
         totals = {
             "loss": 0.0,
             "policyLoss": 0.0,
             "valueLoss": 0.0,
+            "bcLoss": 0.0,
             "entropy": 0.0,
             "approxKl": 0.0,
             "clipFraction": 0.0,
@@ -483,6 +509,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             entropy = -(probs * torch.where(torch.isfinite(logp_all), logp_all, torch.zeros_like(logp_all))).sum(-1).mean()
             kl = (step_old_logp - new_logp).mean()
             loss = policy_loss + args.value_coef * value_loss - args.entropy_coef * entropy + args.kl_coef * kl
+            bc_loss_value = 0.0
+            if bc_set is not None:
+                bc_chunk: list[int] = []
+                while len(bc_chunk) < bc_batch_size:
+                    if bc_ptr >= len(bc_order):
+                        bc_order = torch.randperm(len(bc_set), generator=rng).tolist()
+                        bc_ptr = 0
+                    take = min(bc_batch_size - len(bc_chunk), len(bc_order) - bc_ptr)
+                    bc_chunk.extend(bc_order[bc_ptr:bc_ptr + take])
+                    bc_ptr += take
+                bc_records = [bc_set[i] for i in bc_chunk]
+                bc_batch = move_batch(collate_batch(bc_records, card_table), device)
+                bc_output = model.forward(bc_batch)
+                bc_scores = bc_output["scores"].masked_fill(~bc_batch["action_mask"], float("-inf"))
+                bc_loss = F.nll_loss(F.log_softmax(bc_scores, dim=-1), bc_batch["human_index"])
+                bc_loss_value = float(bc_loss.detach())
+                loss = loss + args.bc_coef * bc_loss
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 0.5)
             optimizer.step()
@@ -493,6 +536,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 totals["loss"] += float(loss.detach())
                 totals["policyLoss"] += float(policy_loss.detach())
                 totals["valueLoss"] += float(value_loss.detach())
+                totals["bcLoss"] += bc_loss_value
                 totals["entropy"] += float(entropy.detach())
                 totals["approxKl"] += float(((ratio - 1.0) - log_ratio).mean().detach())
                 totals["clipFraction"] += float((torch.abs(ratio - 1.0) > args.clip_ratio).float().mean())
@@ -565,6 +609,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         "entropyCoef": args.entropy_coef,
         "klCoef": args.kl_coef,
         "reward": args.reward,
+        "bcShards": str(args.bc_shards) if bc_set is not None else None,
+        "bcCoef": args.bc_coef,
+        "bcBatchSize": bc_batch_size if bc_set is not None else 0,
+        "bcTrainSamples": len(bc_set) if bc_set is not None else 0,
         "rewardBaseline": baseline,
         "normalizeAdvantage": bool(args.normalize_advantage),
         "behaviorTopK": old_topk,
