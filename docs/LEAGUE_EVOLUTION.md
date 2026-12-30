@@ -107,7 +107,16 @@ pnpm exec tsx scripts/evolve-league.ts \
 - 规则：r4 候选必须对 v3/r2/r3 每个都 ≥53% 且 Wilson 下界 >0.5，且整体验证胜率高于起始基线，才写 `champion.json`。
 - **结果（2026-12-30 22:33 UTC+8 完成，5516s）**：候选 `2ba19fe7c325451c` 系列验证 6000 局 **3213W/2777L/10D/1F = 53.55%**（整体低于基线 r3 的 54.82%）；逐对手：v3 **59.10%**（Wilson 0.5693，过）、r2 **52.35%**（Wilson 0.5016，<53% 未过）、r3 **49.20%**（Wilson 0.4701，<53% 未过）。**未接受**，champion 仍为 r3 `ca06179329be75c1`；训练末代 bestFitness 52.6% vs r3、独立 6000 局仅 49.2%，480 局/基因组的选择噪声仍大，突变+交叉未能突破 r3 局部峰；系列门槛按预期拦下退步候选。
 
-## 2026-12-30 23:04 r5（series-min + 跨代累计，af3 运行中）
+## 2026-12-30 23:04 r5（series-min + 跨代累计）→ 已通过全系列验收并上线；r6 运行中
+
+**结果（af3 23:04–01:31 CST，8875s）**：champion **`35b0508a95ab3909`**，独立验证 6000 局 **3353W/2637L/10D/1F = 55.88%**（avgMargin 6.3717，fitness 0.59069；base r3 6000 局 3168W/2818L/14D/1F = 52.80%、fitness 0.54715）；逐对手（各 2000 局）：v3 `e816f55f0506f071` **1174W/821L/5D/1F = 58.7%**（Wilson 0.5653）、r2 `1eef8bd6801b25fa` **1119W/879L/2D = 55.95%**（Wilson 0.5376）、r3 `ca06179329be75c1` **1060W/937L/3D = 53.0%**（Wilson 0.5081）——全部 ≥53% 且 Wilson 下界 >0.5 → **accepted**。训练末代 bestFitness 0.56842、mean 0.49502、championWinRate 0.56172（验证 55.88%，选择噪声较 r4 明显收敛）。evidence：af3 `~/seasons-ai/evolve-league/r5/{summary,champion}.json`，本地 `data/evolve-league-r5-{champion,summary}.json`（gitignored）。
+- **上线**：2026-12-31 04:01 CST 按 12-19 授权重打包 chushou engine（当前源码，engine.mjs 448.1kb）+ r5 genome，备份旧 `engine.mjs`+`genome.json` 到 `.archive/chushou-seasons-20261231-r5/`；`npm test` **53/53**；`sudo systemctl restart bgx-chushou` 后日志 `四季 genome 已加载：35b0508a95ab3909`，四桌 waiting 恢复（`UHACNXQh`/`FAa1s7B0`/`3rYGyTOG`/`zegopei7`）。
+
+## 2026-12-31 04:05 r6（起点 r5，系列 v3+r2+r3+r5，af3 运行中）
+
+- 起点 `evolve-league/r5/champion.json`（`35b0508a95ab3909`）；训练/系列对手 = v3 + r2 + r3 + r5（每对手 640 局）；pop 24 × 2560 局 × 12 代、8 workers/1GB + 父 2GB；`--seed-base 9000000 --validation-seed-base 10000000 --validation-games 8000 --min-win-rate 0.53 --elite 4 --tournament 3 --sigma 1 --fitness-mode series-min`；产物 `~/seasons-ai/evolve-league/r6/`，日志 `r6.log`，预计约 3h（~07:00 CST 完成）。**下一班先查 `~/seasons-ai/evolve-league/r6/summary.json`**。
+
+## 2026-12-30 23:04 r5（series-min + 跨代累计）
 
 - 动机：r4（480 局/基因组单代选择、训练对手仅 r3）的候选训练末代 52.6% vs r3，但独立 6000 局只 49.2% vs r3；两个可攻击原因：(a) 选择口径只看整体 vs r3，与「对每个系列对手都 ≥53%」的验收不对齐；(b) 单代选择噪声大（winner's curse）。
 - 改动：`evolve-league.ts` 新增 `fitnessMode`（`average` / `series-min`）与 `leagueFitnessOf`；`LeagueCheckpoint.evalHistory` 跨代累加每个 genome 的评估（games/wins/losses/draws/failures/marginSum/逐对手计数），排名用累计有效分；CLI `--fitness-mode`。`evolve-v3.ts` 导出 `regularizationPenalty`。测试新增 2 例（series-min 取最弱腿；跨代累计 + fitnessMode 落 checkpoint）。
@@ -115,9 +124,9 @@ pnpm exec tsx scripts/evolve-league.ts \
 - 预计：每代约 10.5 min（r4 实测 ~73 games/s × 46,080 局/代），12 代 ≈ 2.1 h + 验证；2026-12-30 23:04 启动，约 01:30–02:00 完成，**下一班查看 `~/seasons-ai/evolve-league/r5/summary.json`**。
 - 验收规则不变：候选须对 v3/r2/r3 每个 ≥53% 且 Wilson 下界 >0.5、聚合 ≥53% 且高于 base；通过才写 champion.json（届时再按 12-19 授权评估是否更新 chushou）。
 
-## 当前线上基线（2026-12-30 21:03 起）
+## 当前线上基线（2026-12-31 04:01 起）
 
-chushou 线上 `genome.json` = r3 champion **`ca06179329be75c1`**；`engine.mjs` 已用当前 `bgx-seasons-ai` 重新打包。当前系列 = v3 `e816f55f0506f071` + r2 `1eef8bd6801b25fa` + r3 `ca06179329be75c1`。按 2026-12-19 授权，想再次更新 chushou 必须对 r3 独立验证更强，且按 m01357 新规则通过全系列验收。
+chushou 线上 `genome.json` = r5 champion **`35b0508a95ab3909`**；`engine.mjs` 已用当前 `bgx-seasons-ai` 重新打包。当前系列 = v3 `e816f55f0506f071` + r2 `1eef8bd6801b25fa` + r3 `ca06179329be75c1` + r5 `35b0508a95ab3909`。按 2026-12-19 授权，想再次更新 chushou 必须对 r5 独立验证更强，且按 m01357 新规则通过全系列验收。
 
 ```bash
 pnpm exec tsx --tsconfig tsconfig.runtime.json scripts/evaluate-v3.ts \

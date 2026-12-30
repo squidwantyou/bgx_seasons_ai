@@ -198,7 +198,7 @@
 
 ## 3. 下一步
 
-> 2026-12-30 主人指示：先用联赛式 Genome v3 GA 把强 genome 做出来，再继续 NN 迁移（见 `docs/LEAGUE_EVOLUTION.md`；NN 各轮到此暂停）。**2026-12-30 19:16 r2 完成：champion `1eef8bd6801b25fa` 对 v3 champion 2000 局 55.6%，已上线 chushou；r3 对自身继续跑。**
+> 2026-12-30 主人指示：先用联赛式 Genome v3 GA 把强 genome 做出来，再继续 NN 迁移（见 `docs/LEAGUE_EVOLUTION.md`；NN 各轮到此暂停）。**2026-12-31 01:31 r5 完成：champion `35b0508a95ab3909` 通过全系列验收（v3 58.7% / r2 55.95% / r3 53.0%，各 2000 局），已上线 chushou；r6 从 r5 起跑（系列含 r5）。**
 
 
 1. ~~**M1 特征编码器**~~：已完成（2026-12-19）——`src/nn/{card-table,encoder}.ts` + `scripts/nn_encoder.py` + `scripts/export-nn-card-table.ts`；`test/nn-encoder.test.ts` 对拍 40 个随机 A2 局面（draft/play/choice、2p/4p、含 fairDraftInfo 非空知识）逐字段一致。
