@@ -105,8 +105,8 @@ pnpm build:chushou-engine
 ```
 
 `engine.mjs` 由 `src/chushou/engine-entry.ts` esbuild 打包，包含候选生成、v3 打分、
-genome 校验；`genome.json` 是纯参数。当前 champion `e816f55f0506f071` 已上线，
-在 chushou 仓库 `src/games/seasons/` 下；BGA 先验候选 `5bf8030e11bfb055` 已上线（2026-12-06），
+genome 校验；`genome.json` 是纯参数。当前 champion `ca06179329be75c1`（r3，2026-12-30 21:03 上线，已通过 v3/r2/r3 系列验收）已上线，
+在 chushou 仓库 `src/games/seasons/` 下；历史 champion `e816f55f0506f071`、`1eef8bd6801b25fa`、BGA 先验候选 `5bf8030e11bfb055`（2026-12-06）留档。
 `genome.json` 直接替换即可，适配器 3s 热加载；回滚用 `git checkout` 旧 genome 后重启。
 
 ## BGA 真实对局

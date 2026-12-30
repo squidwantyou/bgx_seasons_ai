@@ -6,7 +6,7 @@
 
 联赛式进化把**对手换成指定的 v3 基因组**，只优化与强对手的头对头胜率；验收在独立验证集上对**全部历史已接受版本（系列）逐个**完成。这是 `docs/STRENGTHENING.md` §3.B 建议的 champion league / PSRO 的第一步，也是把 Genome v3 先做强、再迁移到 NN 的基线工程。
 
-**2026-12-30 主人的新规则（m01357）**：以后新 genome 的验证必须**稳定赢过全部之前的系列版本**，当前系列 = v3 champion `e816f55f0506f071` + r2 champion `1eef8bd6801b25fa`。实现为 `--series-opponents`：每个系列对手独立 `validationGames / 对手数` 局，逐对手要求 `winRate ≥ minWinRate` 且 95% Wilson 下界 `> 0.5`；全部通过才接受。
+**2026-12-30 主人的新规则（m01357）**：以后新 genome 的验证必须**稳定赢过全部之前的系列版本**，当前系列 = v3 champion `e816f55f0506f071` + r2 champion `1eef8bd6801b25fa` + r3 champion `ca06179329be75c1`（r3 于 2026-12-30 21:00 通过系列验收）。实现为 `--series-opponents`：每个系列对手独立 `validationGames / 对手数` 局，逐对手要求 `winRate ≥ minWinRate` 且 95% Wilson 下界 `> 0.5`；全部通过才接受。
 
 ## 设计（遵循 `docs/GENOME_V3_DESIGN.md` §7 与 `docs/STRENGTHENING.md` §5）
 
@@ -93,18 +93,28 @@ pnpm exec tsx scripts/evolve-league.ts \
 
 ### r3：从 r2 champion 对自身（2026-12-30 19:36 UTC+8 起，af3）
 
-- 起点/对手 `~/seasons-ai/evolve-league/r2/champion.json`（`1eef8bd6801b25fa`），pop32×480 局×20 代，8 workers（1GB/worker + 父 2GB，一半 CPU/内存），`--seed-base 3000000 --validation-seed-base 4000000 --validation-games 2000 --min-win-rate 0.53`；产物 `~/seasons-ai/evolve-league/r3/`，日志 `r3.log`。预计 ~21:00 完成；下一班收结果，若通过验收再按规则评估/部署。
+- 起点/对手 `~/seasons-ai/evolve-league/r2/champion.json`（`1eef8bd6801b25fa`），pop32×480 局×20 代，8 workers（1GB/worker + 父 2GB，一半 CPU/内存），`--seed-base 3000000 --validation-seed-base 4000000 --validation-games 2000 --min-win-rate 0.53`；产物 `~/seasons-ai/evolve-league/r3/`，日志 `r3.log`。
+- **结果（2026-12-30 20:56 UTC+8）**：champion **`ca06179329be75c1`**；独立验证 2000 局 vs r2：**1070W/929L/1D/0F = 53.5%**（avgMargin 3.2695，base 2000 局 49.85%，`minWinRate 0.53` → accepted，elapsed 4829s）。
+- **新系列规则复核（m01357）**：r2 腿用上述 2000 局（Wilson 下界 0.5131）；v3 腿用 `evaluate-series.mjs` 2000 局（seed 7000000）：**1177W/821L/2D/1F = 58.85%**（avgMargin 10.6355，Wilson 下界 0.5668，`minWinRate 0.53` 通过）。两个系列对手都 ≥53% 且 Wilson 下界 >0.5 → **r3 是合规的新系列版本**（v3 `e816` / r2 `1eef` / r3 `ca06`）。证据 `data/bga/eval-r3champ-vs-v3-2000.json`（af3 `~/seasons-ai/data/bga/`）。
+- **上线**：2026-12-30 21:03 按 12-19 授权更新 chushou（重新打包 engine + r3 genome，`npm test` 53/53，重启日志 `ca06179329be75c1`）；备份 `.archive/chushou-seasons-20261230-r3/`。
 
-## 当前线上基线（2026-12-30 19:34 起）
+### r4：从 r3 champion 对自身，验证覆盖 v3 + r2 + r3（2026-12-30 21:01 UTC+8 起，af3）
 
-chushou 线上 `genome.json` = r2 champion **`1eef8bd6801b25fa`**；`engine.mjs` 已用当前 `bgx-seasons-ai` 重新打包（旧引擎是 12-07 版，缺 12-09 之后的 policy 修复）。按 2026-12-19 授权，想再次更新 chushou 必须对 `1eef8bd6801b25fa` 独立验证更强。
+- 起点/对手 `~/seasons-ai/evolve-league/r3/champion.json`（`ca06179329be75c1`），训练对手 r3；系列验证 `data/evolve-v3/champion.json,evolve-league/r2/champion.json,evolve-league/r3/champion.json`（每个对手 2000 局，`--validation-games 6000`）。
+- 配置：pop32×480 局×20 代，8 workers（1GB/worker + 父 2GB，一半 CPU/内存），`--seed-base 5000000 --validation-seed-base 6000000 --min-win-rate 0.53`；产物 `~/seasons-ai/evolve-league/r4/`，日志 `r4.log`。预计 ~22:45 完成；结果待收。
+- 规则：r4 候选必须对 v3/r2/r3 每个都 ≥53% 且 Wilson 下界 >0.5，且整体验证胜率高于起始基线，才写 `champion.json`。
+
+## 当前线上基线（2026-12-30 21:03 起）
+
+chushou 线上 `genome.json` = r3 champion **`ca06179329be75c1`**；`engine.mjs` 已用当前 `bgx-seasons-ai` 重新打包。当前系列 = v3 `e816f55f0506f071` + r2 `1eef8bd6801b25fa` + r3 `ca06179329be75c1`。按 2026-12-19 授权，想再次更新 chushou 必须对 r3 独立验证更强，且按 m01357 新规则通过全系列验收。
 
 ```bash
 pnpm exec tsx --tsconfig tsconfig.runtime.json scripts/evaluate-v3.ts \
   --genome <new-genome.json> \
-  --opponent data/evolve-league-r2-champion.json \
+  --opponent data/evolve-league-r3-champion.json \
   --games 2000 --seed <seed> --out data/bga/eval-<name>.json
 ```
+（或直接用 `scripts/evaluate-series.ts --series <v3>,<r2>,<r3> --games-per-opponent 2000` 做逐对手系列验收。）
 
 ## 历史基线（2026-12-06–12-30）
 
