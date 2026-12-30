@@ -94,7 +94,7 @@ pnpm evaluate --games 1000 --seed champ --opponent champion
   Spearman 仅 -0.057——当前 draft 打分和人类差得很远；
 - 卡牌→胜负 logistic 的系数与人类偏好相关 0.84；
 - 把胜负先验按 scale 2 加到 champion 的 `base.cards[].draft`，A2 对 champion **2000 局
-  55.47%**，对 random/greedy 仍 96.4/95.5%，是目前唯一稳定超过旧 champion 的候选；
+  55.47%**，对 random/greedy 仍 96.4/95.5%（2026-12-30 用当前引擎复测该 55.47% 已不可复现，实为 49.9%；新最佳 `1eef8bd6801b25fa` 对 v3 55.6%，见 `LEAGUE_EVOLUTION.md`）；
 - 放大先验会掉到 44.7%，说明“人类爱选”不能直接当“更强”。
 
 下一步不是再加权重，而是把先验变成 **上下文模型**：`P(card | pack, 已选牌, 元素, pick 位置)`，

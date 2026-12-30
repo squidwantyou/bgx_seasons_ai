@@ -76,21 +76,30 @@ pnpm exec tsx scripts/evolve-league.ts \
 
 ### r2：改用 5bf8 作起点、加局数（2026-12-30 17:57 UTC+8 起，af3）
 
-- 起点/对手：`data/bga/genome-outcome-2.json`（线上 `5bf8030e11bfb055`，旧文档记录对 v3 2000 局 55.47%）；训练 vs 5bf8 镜像，验收也在 2000 局 vs 5bf8，目标是产出相对 5bf8 仍显著更强的 genome（即对 v3 至少 ~+11pp 量级）。
+- 起点/对手：`data/bga/genome-outcome-2.json`（线上 `5bf8030e11bfb055`，旧文档记录对 v3 2000 局 55.47%）；训练 vs 5bf8 镜像，验收也在 2000 局 vs 5bf8，目标是产出相对 5bf8 仍显著更强的 genome（当时按旧文档 55.47% 估「对 v3 ~+11pp」，后来发现旧数不可复现，见下）。
 - 配置：pop 32 × games 480 × 20 代，8 workers（一半 CPU），每 worker 1GB heap + 父进程 2GB（一半内存之内）；`--seed-base 1000000 --validation-seed-base 2000000 --validation-games 2000 --elite 4 --tournament 3 --sigma 1 --min-win-rate 0.53`；训练种子步长 240。
 - 目的：降低选择噪声（σ≈2.6pp）、从更强基线起步、先看「本地 GA 能否继续推高 5bf8」；若 20 代后仍无显著提升，就不要继续在同一策略上砸局数，转去改搜索策略（更大变异/不同起点）或直接做 NN。
-- 产物目录 af3 `~/seasons-ai/evolve-league/r2/`，日志 `r2.log`；跑完把结果补到这里与 WORKLOG。
+- 产物目录 af3 `~/seasons-ai/evolve-league/r2/`，日志 `r2.log`。
+- **结果（2026-12-30 19:16 UTC+8，af3）**：20 代后 champion **`1eef8bd6801b25fa`**；独立验证 2000 局 vs 5bf8：**1128W/869L/3D/0F = 56.4%**（avgMargin 6.8205），base 49.9%，`minWinRate 0.53` → **accepted**（elapsed 4898s）。训练末代 bestFitness 0.64045（win 60.21%）、meanFitness 0.5701；训练 60.2% vs 验证 56.4%，仍有约 4pp 过拟合。
+- **验收评估（当前引擎）**：vs v3 champion 2000 局（seed `r2-champ-vs-v3`）**1112W/888L = 55.6%**；vs random 500 局 **98.8%**（494W）、vs greedy 500 局 **94.8%**（474W），0 failures。
+- **旧基线失效**：当前引擎重跑 5bf8 vs v3 champion = **49.9%**（seed `bga-out2-confirm`，996W/1000L/4D）与 **49.65%**（seed `r2-champ-vs-v3`，992W/1006L/2D）；2026-12-06 记录的 55.47% 是在旧引擎上测的（12-07 之后 policy 多次修复），已不可复现。故 r2 在当前引擎下是真实新最佳：对 v3 55.6%（比当前 5bf8 +5.95pp），对 5bf8 直测 56.4%。
+- **上线**：2026-12-30 19:34 已按 12-19 授权更新 chushou（重新打包当前 engine.mjs + r2 genome，`npm test` 53/53，`sudo systemctl restart bgx-chushou`，日志确认 `1eef8bd6801b25fa`）。
 
-## 当前线上基线（重要）
+### r3：从 r2 champion 对自身（2026-12-30 19:39 UTC+8 起，af3）
 
-chushou 线上 `genome.json` 的 id 是 **`5bf8030e11bfb055`**（BGA 人类先验候选，文档记录对 v3 2000 局 55.47%）。按 2026-12-19 授权，想更新 chushou 必须**对 `5bf8030e11bfb055` 独立验证更强**，而不是只对 v3 强。
+- 起点/对手 `~/seasons-ai/evolve-league/r2/champion.json`（`1eef8bd6801b25fa`），pop32×480 局×20 代，8 workers（1GB/worker + 父 2GB，一半 CPU/内存），`--seed-base 3000000 --validation-seed-base 4000000 --validation-games 2000 --min-win-rate 0.53`；产物 `~/seasons-ai/evolve-league/r3/`，日志 `r3.log`。预计 ~21:00 完成；下一班收结果，若通过验收再按规则评估/部署。
+
+## 当前线上基线（2026-12-30 19:34 起）
+
+chushou 线上 `genome.json` = r2 champion **`1eef8bd6801b25fa`**；`engine.mjs` 已用当前 `bgx-seasons-ai` 重新打包（旧引擎是 12-07 版，缺 12-09 之后的 policy 修复）。按 2026-12-19 授权，想再次更新 chushou 必须对 `1eef8bd6801b25fa` 独立验证更强。
 
 ```bash
 pnpm exec tsx --tsconfig tsconfig.runtime.json scripts/evaluate-v3.ts \
-  --genome data/evolve-league/r1/champion.json \
-  --opponent data/bga/genome-outcome-2.json \
-  --games 1000 --seed check-chushou --out data/bga/eval-r1-vs-outcome-2.json
+  --genome <new-genome.json> \
+  --opponent data/evolve-league-r2-champion.json \
+  --games 2000 --seed <seed> --out data/bga/eval-<name>.json
 ```
 
-- `data/bga/genome-outcome-2.json` 的 id 就是 `5bf8030e11bfb055`；chushou 的 `genome.json` 是裸 params，不能被 `--opponent` 直接读取，所以用这份带 `params` 的源文件。两边默认都带 draftPrior（`createScoreContextV3` 的 `options.draftPrior ?? true`），与 chushou 线上 `createSeasonsBrain` 的调用一致。
-- 该脚本的 `winRate` 只把 draws 记 0.5、不计 failures；要按 STRENGTHENING §5 的口径看「0 失败」和 Wilson 区间。
+## 历史基线（2026-12-06–12-30）
+
+2026-12-06 上线 chushou 的 5bf8（`data/bga/genome-outcome-2.json`，id `5bf8030e11bfb055`）当时记录对 v3 champion 2000 局 55.47%；2026-12-30 用当前引擎复测为 49.9%（seed `bga-out2-confirm`，996W/1000L/4D）与 49.65%（seed `r2-champ-vs-v3`，992W/1006L/2D）。该旧数已过期，之后不要再拿它当基线。
