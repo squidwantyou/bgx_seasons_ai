@@ -61,7 +61,7 @@ pnpm evaluate --games 1000 --seed champ --opponent champion
 - 适应度用“对 league 的胜率 + 分差”，不再只对 random/greedy。
 
 这是最可能带来真实提升的一项：当前 B 阶段回滚、D/E 不再提升，很可能是因为
-评估对手太弱、种群在拟合同一个弱点。验收：对旧 champion ≥55%，对 random 不退化。
+评估对手太弱、种群在拟合同一个弱点。验收：对旧 champion ≥55%，对 random 不退化。**2026-12-30 新规则（m01357）**：以后候选必须**稳定赢过全部历史已接受版本（系列，当前 v3 + r2）**——逐对手 `winRate ≥ minWinRate` 且 95% Wilson 下界 `> 0.5`；联赛实现见 `docs/LEAGUE_EVOLUTION.md` 的 `--series-opponents`。
 
 ### C. 对手建模与反制轮抽（1–2 天）
 

@@ -3,7 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { evaluateLeagueBatch } from '../src/evo/league-batch.js';
-import { runLeagueEvolution } from '../src/evo/evolve-league.js';
+import { ALL_GROUPS, runLeagueEvolution, wilsonLowerBound } from '../src/evo/evolve-league.js';
+import { createRng } from '../src/rng.js';
+import { mutateGenomeV3 } from '../src/evo/evolve-v3.js';
 import { defaultGenomeV3Params, makeGenomeV3 } from '../src/policy/schema3.js';
 
 const temps: string[] = [];
@@ -35,6 +37,48 @@ describe('genome v3 league', () => {
     expect(first?.wins).toBe(2);
     expect(first?.losses).toBe(2);
     expect(first?.winRate).toBe(0.5);
+  });
+
+  it('validates against every series opponent and reports per-opponent checks', async () => {
+    const outDir = tempDir();
+    const start = makeGenomeV3(defaultGenomeV3Params());
+    const first = start;
+    const second = mutateGenomeV3(start, ALL_GROUPS, createRng('league-series-test'), 3);
+    const firstPath = join(outDir, 'first.json');
+    const secondPath = join(outDir, 'second.json');
+    writeFileSync(firstPath, JSON.stringify(first.params), { encoding: 'utf8' });
+    writeFileSync(secondPath, JSON.stringify(second.params), { encoding: 'utf8' });
+    const result = await runLeagueEvolution({
+      outDir,
+      startGenome: start,
+      opponents: [firstPath],
+      seriesOpponents: [firstPath, secondPath],
+      population: 2,
+      gamesPerGenome: 2,
+      generations: 1,
+      validationGames: 8,
+      trainSeedBase: 1,
+      validationSeedBase: 200_000,
+      eliteCount: 1,
+      tournamentSize: 2,
+      workers: 1,
+    });
+    expect(result.record.seriesChecks).toHaveLength(2);
+    expect(result.record.seriesChecks.map((check) => check.opponentId).sort()).toEqual(
+      [first.id, second.id].sort(),
+    );
+    for (const check of result.record.seriesChecks) {
+      expect(check.games).toBe(4);
+      expect(check.wilsonLowerBound).toBeLessThanOrEqual(check.winRate);
+    }
+    // 默认 genome 对自身只有 50%，达不到缺省 0.55 门槛。
+    expect(result.accepted).toBe(false);
+  });
+
+  it('wilson lower bound separates chance from a real edge', () => {
+    expect(wilsonLowerBound(500, 1000)).toBeLessThan(0.5);
+    expect(wilsonLowerBound(600, 1000)).toBeGreaterThan(0.5);
+    expect(wilsonLowerBound(0, 0)).toBe(0);
   });
 
   it('runs a tiny league round and resumes from the checkpoint', async () => {

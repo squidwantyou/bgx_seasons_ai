@@ -5,7 +5,8 @@
  *   tsx --tsconfig tsconfig.runtime.json scripts/evolve-league.ts \
  *     --out-dir data/evolve-league/r1 \
  *     --start data/evolve-v3/champion.json \
- *     --opponents data/evolve-v3/champion.json \
+ *     --opponents data/evolve-league/r2/champion.json \
+ *     --series-opponents data/evolve-v3/champion.json,data/evolve-league/r2/champion.json \
  *     --population 64 --games 96 --generations 30 --workers 8 \
  *     --worker-path dist-bundle/evolve-league-worker.mjs
  */
@@ -17,6 +18,7 @@ interface Args {
   outDir: string;
   start: string;
   opponents: string[];
+  seriesOpponents: string[];
   population: number;
   games: number;
   generations: number;
@@ -38,6 +40,7 @@ function parseArgs(argv: readonly string[]): Args {
     outDir: 'data/evolve-league/r1',
     start: 'data/evolve-v3/champion.json',
     opponents: [],
+    seriesOpponents: [],
     population: 64,
     games: 96,
     generations: 30,
@@ -66,6 +69,13 @@ function parseArgs(argv: readonly string[]): Args {
         break;
       case '--opponents':
         args.opponents = String(value ?? '')
+          .split(',')
+          .map((item) => item.trim())
+          .filter((item) => item.length > 0);
+        index += 1;
+        break;
+      case '--series-opponents':
+        args.seriesOpponents = String(value ?? '')
           .split(',')
           .map((item) => item.trim())
           .filter((item) => item.length > 0);
@@ -137,12 +147,17 @@ async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   const start = loadStartGenome(resolve(args.start));
   const opponents = args.opponents.length > 0 ? args.opponents.map((path) => resolve(path)) : [resolve(args.start)];
+  const seriesOpponents =
+    args.seriesOpponents.length > 0
+      ? args.seriesOpponents.map((path) => resolve(path))
+      : opponents;
   console.log(
     JSON.stringify({
       event: 'start',
       outDir: args.outDir,
       startGenome: start.id,
       opponents,
+      seriesOpponents,
       population: args.population,
       games: args.games,
       generations: args.generations,
@@ -160,6 +175,7 @@ async function main(): Promise<void> {
     outDir: args.outDir,
     startGenome: start,
     opponents,
+    seriesOpponents,
     population: args.population,
     gamesPerGenome: args.games,
     generations: args.generations,

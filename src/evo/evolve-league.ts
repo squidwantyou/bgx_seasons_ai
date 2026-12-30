@@ -28,6 +28,9 @@ import {
   type V3ScoredGenome,
 } from './evolve-v3.js';
 import type { LeagueBatchJob, LeagueOpponentInput } from './league-batch.js';
+import { seriesChecksOf, type SeriesCheck } from './series.js';
+
+export { wilsonLowerBound, type SeriesCheck } from './series.js';
 
 export interface LeagueProgress {
   readonly generation: number;
@@ -47,14 +50,17 @@ export interface LeagueRoundRecord {
   readonly accepted: boolean;
   readonly acceptedId: string;
   readonly acceptedValidation: GenomeScore;
+  readonly seriesChecks: readonly SeriesCheck[];
   readonly elapsedSec: number;
 }
 
 export interface LeagueEvolutionOptions {
   readonly outDir: string;
   readonly startGenome: GenomeV3;
-  /** v3 genome 文件路径（champion 外层或裸 params 均可） */
+  /** v3 genome 文件路径（champion 外层或裸 params 均可）；用于训练和选择 */
   readonly opponents: readonly string[];
+  /** 验证/验收用的系列对手（全部历史已接受版本）；缺省等于 opponents */
+  readonly seriesOpponents?: readonly string[];
   readonly population?: number;
   readonly gamesPerGenome?: number;
   readonly generations?: number;
@@ -109,6 +115,7 @@ interface LeagueConfig {
   readonly eliteCount: number;
   readonly tournamentSize: number;
   readonly opponents: readonly LeagueOpponentRef[];
+  readonly series: readonly LeagueOpponentRef[];
 }
 
 interface LeagueCheckpoint {
@@ -137,6 +144,9 @@ function loadOpponents(paths: readonly string[]): LoadedOpponents {
   for (const path of paths) {
     if (!existsSync(path)) throw new AppError('ERR_CONFIG', `对手 genome 不存在：${path}`);
     const genome = loadStartGenome(path);
+    if (refs.some((ref) => ref.id === genome.id)) {
+      throw new AppError('ERR_CONFIG', `对手 genome 重复：${genome.id}`);
+    }
     refs.push({ name: genome.id, id: genome.id });
     inputs.push({ name: genome.id, params: genome.params });
   }
@@ -199,7 +209,11 @@ function checkpointConfigOf(
       | 'eliteCount'
       | 'tournamentSize'
     >
-  > & { readonly groups: readonly GeneGroup[]; readonly refs: readonly LeagueOpponentRef[] },
+  > & {
+    readonly groups: readonly GeneGroup[];
+    readonly refs: readonly LeagueOpponentRef[];
+    readonly seriesRefs: readonly LeagueOpponentRef[];
+  },
 ): LeagueConfig {
   return {
     population: options.population,
@@ -215,6 +229,7 @@ function checkpointConfigOf(
     eliteCount: options.eliteCount,
     tournamentSize: options.tournamentSize,
     opponents: options.refs,
+    series: options.seriesRefs,
   };
 }
 
@@ -317,6 +332,11 @@ function evaluatePopulationLocal(
 export async function runLeagueEvolution(options: LeagueEvolutionOptions): Promise<LeagueEvolutionResult> {
   const outDir = resolve(options.outDir);
   const loaded = loadOpponents(options.opponents);
+  // 验证必须覆盖全部历史已接受版本；缺省沿用训练对手，保持旧行为。
+  const loadedSeries =
+    options.seriesOpponents && options.seriesOpponents.length > 0
+      ? loadOpponents(options.seriesOpponents)
+      : loaded;
   const population = options.population ?? 64;
   const gamesPerGenome = options.gamesPerGenome ?? 96;
   const generations = options.generations ?? 30;
@@ -351,6 +371,7 @@ export async function runLeagueEvolution(options: LeagueEvolutionOptions): Promi
     eliteCount,
     tournamentSize,
     refs: loaded.refs,
+    seriesRefs: loadedSeries.refs,
   });
 
   const startedAt = performance.now();
@@ -364,7 +385,7 @@ export async function runLeagueEvolution(options: LeagueEvolutionOptions): Promi
       throw new AppError('ERR_CONFIG', 'checkpoint 的配置与本次参数不一致');
     }
   } else {
-    const baseValidation = validate(options.startGenome, loaded.inputs, validationGames, validationSeedBase, maxSteps);
+    const baseValidation = validate(options.startGenome, loadedSeries.inputs, validationGames, validationSeedBase, maxSteps);
     state = {
       schema: 1,
       config,
@@ -466,14 +487,22 @@ export async function runLeagueEvolution(options: LeagueEvolutionOptions): Promi
   if (!candidate) throw new AppError('ERR_CONFIG', '没有可验证的候选 champion');
   const candidateValidation = validate(
     candidate.genome,
-    loaded.inputs,
+    loadedSeries.inputs,
     validationGames,
     validationSeedBase,
     maxSteps,
   );
   const minWinRate = options.minWinRate ?? 0.55;
+  const seriesChecks: SeriesCheck[] = seriesChecksOf(
+    candidateValidation,
+    loadedSeries.refs.map((ref) => ref.id),
+    minWinRate,
+  );
+  const allSeriesPassed = seriesChecks.every((check) => check.passed);
   const accepted =
-    candidateValidation.winRate >= minWinRate && candidateValidation.winRate > state.baseValidation.winRate;
+    allSeriesPassed &&
+    candidateValidation.winRate >= minWinRate &&
+    candidateValidation.winRate > state.baseValidation.winRate;
   const acceptedGenome = accepted ? candidate.genome : state.baseGenome;
   const acceptedValidation = accepted ? candidateValidation : state.baseValidation;
   const record: LeagueRoundRecord = {
@@ -483,6 +512,7 @@ export async function runLeagueEvolution(options: LeagueEvolutionOptions): Promi
     accepted,
     acceptedId: acceptedGenome.id,
     acceptedValidation,
+    seriesChecks,
     elapsedSec: Math.round((Date.now() - state.startedAt) / 1000),
   };
 

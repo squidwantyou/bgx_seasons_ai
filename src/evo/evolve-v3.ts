@@ -396,8 +396,12 @@ export function nextPopulation(
     guard += 1;
   }
   while (population.length < size) {
-    const parent = tournament(sorted, rng, tournamentSize).genome;
-    population.push(mutateGenomeV3(parent, groups, rng, 2 * sigmaScale));
+    // 兜底个体也走「两个父本交叉 + 变异」，保证突变与杂交始终同时在场。
+    const left = tournament(sorted, rng, tournamentSize).genome;
+    const right = tournament(sorted, rng, tournamentSize).genome;
+    population.push(
+      mutateGenomeV3(crossoverGenomeV3(left, right, groups, rng), groups, rng, 2 * sigmaScale),
+    );
   }
   return population;
 }

@@ -4,17 +4,19 @@
 
 `evolve-v3.ts` 的阶段式进化对手池固定为 `random + greedy`，适合从零找 base/元素权重，但拿到的 champion 只是「对弱对手强」，对已有的强 v3 基因组（历史 champion、人类先验、以后训练出的 NN）未必更强。
 
-联赛式进化把**对手换成指定的 v3 基因组**，只优化与强对手的头对头胜率；验收也在独立的 1000 局验证集上完成。这是 `docs/STRENGTHENING.md` §3.B 建议的 champion league / PSRO 的第一步，也是把 Genome v3 先做强、再迁移到 NN 的基线工程。
+联赛式进化把**对手换成指定的 v3 基因组**，只优化与强对手的头对头胜率；验收在独立验证集上对**全部历史已接受版本（系列）逐个**完成。这是 `docs/STRENGTHENING.md` §3.B 建议的 champion league / PSRO 的第一步，也是把 Genome v3 先做强、再迁移到 NN 的基线工程。
+
+**2026-12-30 主人的新规则（m01357）**：以后新 genome 的验证必须**稳定赢过全部之前的系列版本**，当前系列 = v3 champion `e816f55f0506f071` + r2 champion `1eef8bd6801b25fa`。实现为 `--series-opponents`：每个系列对手独立 `validationGames / 对手数` 局，逐对手要求 `winRate ≥ minWinRate` 且 95% Wilson 下界 `> 0.5`；全部通过才接受。
 
 ## 设计（遵循 `docs/GENOME_V3_DESIGN.md` §7 与 `docs/STRENGTHENING.md` §5）
 
-- 种群 64，每基因组每代训练 96 局 = 48 个种子 × 先后手各 1 局（同一局种子换座位各打一次），对手为参数中的全部 v3 基因组。
-- 每代：评估全体 → 精英 4 个原样保留 → 其余 60 个从全体做 size-3 锦标赛选父母 → 均匀交叉 + 0.2 概率变异（全部 2699 个参数基因）→ 新种群。
+- 默认种群 64、每基因组每代训练 96 局 = 48 个种子 × 先后手各 1 局（同一局种子换座位各打一次），对手为 `--opponents` 里的 v3 基因组；实际运行用参数覆盖（r2/r3 用种群 32 × 480 局）。
+- 每代：评估全体 → 精英 4 个原样保留 → 其余 60 个从全体做 size-3 锦标赛选父母 → **均匀交叉**（每基因 45% 父本 / 45% 母本 / 10% 均值）→ **分组变异**（每个基因按 `GENE_SPECS` 的 `mutationProbability` 掷骰、`mutationSigma` 扰动；不同组概率不同，如 weights 0.7、actions 0.35、card 残差 0.05）→ 新种群。变异和交叉**同时**作用于每个子代；连兜底子代也走「双亲交叉 + 变异」，不会退化成纯变异。
 - 训练种子 `seedBase + generation*seedStride`，`seedStride` 默认 `max(100, gamesPerGenome/2)`（保证相邻代种子不重叠；每基因组 480 局时步长 240）；验证种子独立（`validationSeedBase`）。
 - 训练适应度 = `evaluatePolicy` 的 `winRate + 0.005 * avgMargin`，再减去与旧 `evolve-v3.ts` 相同的正则项（`fitnessOf`）。
-- 验收：每次 CLI 调用结束时，对当前 champion 跑 `validationGames` 局（默认 1000，单进程），要求胜率 ≥ `minWinRate`（默认 0.55）且高于起始基因组验证胜率；通过才写 `champion.json`，否则保留起始基因组。
-- 可断点续跑：每代后写 `checkpoint.json`（含 population、lastChampion、baseValidation）；`resume` 时复用，`generationsLimit` 支持分块续训。
-- 可选 `eliteCount`、`tournamentSize`、`sigma`、`gamesPerGenome`、`workers`、`workerPath`、`seedStride`。
+- 验收：每次 CLI 调用结束时，对当前 champion 在 `series` 对手上跑 `validationGames` 总局数（默认 1000，单进程；按对手数均分，例如两个系列对手各跑 2000 局需 `--validation-games 4000`）。逐对手要求 `winRate ≥ minWinRate` 且 95% Wilson 下界 `> 0.5`（胜/和局都按 wins 计，保守），并且整体胜率 ≥ `minWinRate`、高于起始基因组验证胜率；全部通过才写 `champion.json`，否则保留起始基因组。`record.seriesChecks` 记录每个对手的局数、胜率、Wilson 下界与是否通过。
+- 可断点续跑：每代后写 `checkpoint.json`（含 population、lastChampion、baseValidation）；`resume` 时复用，`generationsLimit` 支持分块续训。checkpoint 配置包含 `opponents` 与 `series`，旧 checkpoint（没有 `series`）不能直接 resume，需要开新目录。
+- 可选 `eliteCount`、`tournamentSize`、`sigma`、`gamesPerGenome`、`workers`、`workerPath`、`seedStride`、`seriesOpponents`。
 
 ## 文件
 
@@ -24,7 +26,7 @@
 | `src/evo/evolve-league.ts` | `runLeagueEvolution`：联赛循环、验收、checkpoint/champion/summary 落盘；`workers>1` 时用子进程 `workerPath` 并行。 |
 | `scripts/evolve-league.ts` | CLI：解析 `--out-dir/--start/--opponents/--population/...`，加载基因组与引擎。 |
 | `scripts/evolve-league-worker.ts` | 子进程入口：读 job JSON，调 `evaluateLeagueBatch`，写结果 JSON。 |
-| `test/league.test.ts` | 镜像自对弈可复现 + 小联赛续跑。 |
+| `test/league.test.ts` | 镜像自对弈可复现 + 系列逐对手验收 + Wilson 下界 + 小联赛续跑。 |
 
 ## 用法
 
@@ -32,21 +34,25 @@
 
 ```bash
 pnpm build            # 产出 dist/
+# 例：从 r2 champion 继续，验证须通过 v3 + r2 全系列（每个对手 2000 局）
 pnpm exec tsx scripts/evolve-league.ts \
-  --out-dir evolve-league/r1 \
-  --start data/evolve-v3/champion.json \
-  --opponents data/evolve-v3/champion.json \
-  --population 64 --games 96 --generations 100 --generations-limit 10 \
+  --out-dir evolve-league/r4 \
+  --start data/evolve-league-r2-champion.json \
+  --opponents data/evolve-league-r2-champion.json \
+  --series-opponents data/evolve-v3/champion.json,data/evolve-league-r2-champion.json \
+  --population 32 --games 480 --generations 20 \
   --workers 8 --worker-path dist-bundle/evolve-league-worker.mjs \
-  --seed-base 1000000 --validation-seed-base 2000000 \
-  --validation-games 1000 --elite 4 --tournament 3 --sigma 1 \
-  --min-win-rate 0.55
+  --seed-base 5000000 --validation-seed-base 6000000 \
+  --validation-games 4000 --elite 4 --tournament 3 --sigma 1 \
+  --min-win-rate 0.53
 ```
 
 - `--generations` 是总代数；`--generations-limit` 是本次调用最多再跑几代。
 - `--min-win-rate` 默认 0.55；`--workers 0` 时进程内串行评估。
 - `--elite 0` 会关闭精英保留（不建议）。
 - 多个对手用逗号分隔：`--opponents a.json,b.json`。
+- `--series-opponents a.json,b.json` 指定验证/验收的系列对手；缺省等于 `--opponents`。训练/选择仍只用 `--opponents`，验收用 `--series-opponents`。
+- 每个系列对手的局数 = `validationGames / 系列对手数`；要「每个对手 2000 局」，2 个对手传 `--validation-games 4000`，3 个传 6000。`--min-win-rate` 是逐对手门槛。
 - 续跑：同一条命令加 `--resume`（读 checkpoint 里的 `baseGenome`/`population`；checkpoint 的配置必须与本次参数完全一致，`--start` 不再决定种群）。
 
 产物：
