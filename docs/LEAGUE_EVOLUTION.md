@@ -85,7 +85,7 @@ pnpm exec tsx scripts/evolve-league.ts \
 - **旧基线失效**：当前引擎重跑 5bf8 vs v3 champion = **49.9%**（seed `bga-out2-confirm`，996W/1000L/4D）与 **49.65%**（seed `r2-champ-vs-v3`，992W/1006L/2D）；2026-12-06 记录的 55.47% 是在旧引擎上测的（12-07 之后 policy 多次修复），已不可复现。故 r2 在当前引擎下是真实新最佳：对 v3 55.6%（比当前 5bf8 +5.95pp），对 5bf8 直测 56.4%。
 - **上线**：2026-12-30 19:34 已按 12-19 授权更新 chushou（重新打包当前 engine.mjs + r2 genome，`npm test` 53/53，`sudo systemctl restart bgx-chushou`，日志确认 `1eef8bd6801b25fa`）。
 
-### r3：从 r2 champion 对自身（2026-12-30 19:39 UTC+8 起，af3）
+### r3：从 r2 champion 对自身（2026-12-30 19:36 UTC+8 起，af3）
 
 - 起点/对手 `~/seasons-ai/evolve-league/r2/champion.json`（`1eef8bd6801b25fa`），pop32×480 局×20 代，8 workers（1GB/worker + 父 2GB，一半 CPU/内存），`--seed-base 3000000 --validation-seed-base 4000000 --validation-games 2000 --min-win-rate 0.53`；产物 `~/seasons-ai/evolve-league/r3/`，日志 `r3.log`。预计 ~21:00 完成；下一班收结果，若通过验收再按规则评估/部署。
 
