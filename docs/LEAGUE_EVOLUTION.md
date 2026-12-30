@@ -101,8 +101,9 @@ pnpm exec tsx scripts/evolve-league.ts \
 ### r4：从 r3 champion 对自身，验证覆盖 v3 + r2 + r3（2026-12-30 21:01 UTC+8 起，af3）
 
 - 起点/对手 `~/seasons-ai/evolve-league/r3/champion.json`（`ca06179329be75c1`），训练对手 r3；系列验证 `data/evolve-v3/champion.json,evolve-league/r2/champion.json,evolve-league/r3/champion.json`（每个对手 2000 局，`--validation-games 6000`）。
-- 配置：pop32×480 局×20 代，8 workers（1GB/worker + 父 2GB，一半 CPU/内存），`--seed-base 5000000 --validation-seed-base 6000000 --min-win-rate 0.53`；产物 `~/seasons-ai/evolve-league/r4/`，日志 `r4.log`。预计 ~22:45 完成；结果待收。
+- 配置：pop32×480 局×20 代，8 workers（1GB/worker + 父 2GB，一半 CPU/内存），`--seed-base 5000000 --validation-seed-base 6000000 --min-win-rate 0.53`；产物 `~/seasons-ai/evolve-league/r4/`，日志 `r4.log`。
 - 规则：r4 候选必须对 v3/r2/r3 每个都 ≥53% 且 Wilson 下界 >0.5，且整体验证胜率高于起始基线，才写 `champion.json`。
+- **结果（2026-12-30 22:33 UTC+8 完成，5516s）**：候选 `2ba19fe7c325451c` 系列验证 6000 局 **3213W/2777L/10D/1F = 53.55%**（整体低于基线 r3 的 54.82%）；逐对手：v3 **59.10%**（Wilson 0.5693，过）、r2 **52.35%**（Wilson 0.5016，<53% 未过）、r3 **49.20%**（Wilson 0.4701，<53% 未过）。**未接受**，champion 仍为 r3 `ca06179329be75c1`；训练末代 bestFitness 52.6% vs r3、独立 6000 局仅 49.2%，480 局/基因组的选择噪声仍大，突变+交叉未能突破 r3 局部峰；系列门槛按预期拦下退步候选。
 
 ## 当前线上基线（2026-12-30 21:03 起）
 
