@@ -115,6 +115,7 @@ pnpm exec tsx scripts/evolve-league.ts \
 ## 2026-12-31 04:05 r6（起点 r5，系列 v3+r2+r3+r5，af3 运行中）
 
 - 起点 `evolve-league/r5/champion.json`（`35b0508a95ab3909`）；训练/系列对手 = v3 + r2 + r3 + r5（每对手 640 局）；pop 24 × 2560 局 × 12 代、8 workers/1GB + 父 2GB；`--seed-base 9000000 --validation-seed-base 10000000 --validation-games 8000 --min-win-rate 0.53 --elite 4 --tournament 3 --sigma 1 --fitness-mode series-min`；产物 `~/seasons-ai/evolve-league/r6/`，日志 `r6.log`，预计约 3h（~07:00 CST 完成）。**下一班先查 `~/seasons-ai/evolve-league/r6/summary.json`**。
+- **结果（af3 2026-12-31 04:05–07:19 CST，11857s；候选验证 elapsed 10991s）**：候选 **`3db0625578f0c65f`**，独立验证 8000 局 **4300W/3686L/14D/1F = 53.75%**（avgMargin 4.0985，fitness 0.55799；base r5 8000 局 4251W/3739L/10D/4F = 53.14%、fitness 0.55152）；逐对手：v3 `e816f55f0506f071` **59.3%**（Wilson 0.5713，过）、r2 `1eef8bd6801b25fa` **53.3%**（Wilson 0.5111，过）、r3 `ca06179329be75c1` **51.6%**（Wilson 0.4941，**未过**）、r5 `35b0508a95ab3909` **50.8%**（Wilson 0.4861，**未过**）→ **accepted=false**，champion 仍 r5 `35b0508a95ab3909`，chushou 不改。逐代 bestFitness 0.5218→0.5339(gen3)→0.5373(gen6，峰值)→0.5235(gen12)，mean 0.4606→0.4837(gen3)→0.4599(gen12)；训练末代 championWinRate 0.5436，验证候选整体 53.75% 仅比 r5 高 0.6pp，但对 r3/r5 两条腿低于 53% 门槛。
 
 ## 2026-12-30 23:04 r5（series-min + 跨代累计）
 
