@@ -338,12 +338,18 @@ export function fitnessOf(score: GenomeScore, params: GenomeV3Params, reg: V3Reg
   return score.fitness - regularizationPenalty(params, reg);
 }
 
-function initialPopulation(base: GenomeV3, groups: readonly GeneGroup[], size: number, rng: Rng): GenomeV3[] {
+export function initialPopulation(
+  base: GenomeV3,
+  groups: readonly GeneGroup[],
+  size: number,
+  rng: Rng,
+  sigmaScale = 1,
+): GenomeV3[] {
   const population = [base];
   const seen = new Set([base.id]);
   let guard = 0;
   while (population.length < size && guard < size * 20) {
-    const child = mutateGenomeV3(base, groups, rng, 1);
+    const child = mutateGenomeV3(base, groups, rng, sigmaScale);
     if (!seen.has(child.id)) {
       seen.add(child.id);
       population.push(child);
@@ -351,7 +357,7 @@ function initialPopulation(base: GenomeV3, groups: readonly GeneGroup[], size: n
     guard += 1;
   }
   while (population.length < size) {
-    population.push(mutateGenomeV3(base, groups, rng, 2));
+    population.push(mutateGenomeV3(base, groups, rng, 2 * sigmaScale));
   }
   return population;
 }
@@ -366,13 +372,14 @@ function tournament(sorted: readonly V3ScoredGenome[], rng: Rng, size: number): 
   return best;
 }
 
-function nextPopulation(
+export function nextPopulation(
   sorted: readonly V3ScoredGenome[],
   size: number,
   groups: readonly GeneGroup[],
   rng: Rng,
   eliteCount: number,
   tournamentSize: number,
+  sigmaScale = 1,
 ): GenomeV3[] {
   const elites = sorted.slice(0, Math.min(eliteCount, size)).map((entry) => entry.genome);
   const population = [...elites];
@@ -381,7 +388,7 @@ function nextPopulation(
   while (population.length < size && guard < size * 30) {
     const left = tournament(sorted, rng, tournamentSize).genome;
     const right = tournament(sorted, rng, tournamentSize).genome;
-    const child = mutateGenomeV3(crossoverGenomeV3(left, right, groups, rng), groups, rng, 1);
+    const child = mutateGenomeV3(crossoverGenomeV3(left, right, groups, rng), groups, rng, sigmaScale);
     if (!seen.has(child.id)) {
       seen.add(child.id);
       population.push(child);
@@ -390,7 +397,7 @@ function nextPopulation(
   }
   while (population.length < size) {
     const parent = tournament(sorted, rng, tournamentSize).genome;
-    population.push(mutateGenomeV3(parent, groups, rng, 2));
+    population.push(mutateGenomeV3(parent, groups, rng, 2 * sigmaScale));
   }
   return population;
 }

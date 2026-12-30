@@ -35,3 +35,6 @@ alpha_seasons.tar.bz2
 # Python
 __pycache__/
 *.pyc
+
+# 离线进化 bundle（构建产物，部署时现场生成）
+dist-bundle/

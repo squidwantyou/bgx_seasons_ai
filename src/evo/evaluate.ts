@@ -15,11 +15,13 @@ import type { SeasonsPolicy } from '../policy/types.js';
 import type { Genome } from './genome.js';
 import type { GenomeV3 } from '../policy/schema3.js';
 
-export type OpponentName = 'random' | 'greedy';
+export type OpponentName = string;
 
 export interface OpponentSpec {
   readonly name: OpponentName;
   readonly policy: SeasonsPolicy;
+  /** 传给对手策略决策上下文的 v1 参数；v3 等自带参数的策略可省略 */
+  readonly params?: SeasonsParams;
 }
 
 export interface OpponentScore {
@@ -77,7 +79,7 @@ function evaluatePolicy(
   const opponents = options.opponents ?? defaultOpponents();
   const pairs = Math.ceil(options.games / (2 * opponents.length));
   const totals = emptyScore();
-  const byOpponent = {} as Record<OpponentName, { games: number; wins: number; losses: number; draws: number; failures: number }>;
+  const byOpponent: Record<string, { games: number; wins: number; losses: number; draws: number; failures: number }> = {};
   for (const opponent of opponents) byOpponent[opponent.name] = emptyScore();
   let marginSum = 0;
   let failures = 0;
@@ -87,6 +89,7 @@ function evaluatePolicy(
       for (const focusSeat of [0, 1] as const) {
         const seed = String(options.seedBase + pair);
         const bucket = byOpponent[opponent.name];
+        if (!bucket) throw new AppError('ERR_CONFIG', `未知对手：${opponent.name}`);
         bucket.games += 1;
         totals.games += 1;
         let result;
@@ -96,7 +99,7 @@ function evaluatePolicy(
             policy,
             params,
             opponent: opponent.policy,
-            opponentParams: defaultParams(),
+            opponentParams: opponent.params ?? defaultParams(),
             focusSeat,
             maxSteps: options.maxSteps ?? 5000,
             computeHashes: options.computeHashes ?? true,
@@ -137,10 +140,9 @@ function evaluatePolicy(
     failures,
     winRate,
     avgMargin,
-    byOpponent: {
-      random: withRate(byOpponent.random),
-      greedy: withRate(byOpponent.greedy),
-    },
+    byOpponent: Object.fromEntries(
+      Object.entries(byOpponent).map(([name, score]) => [name, withRate(score)]),
+    ),
     fitness: winRate + avgMargin * 0.005,
   };
 }

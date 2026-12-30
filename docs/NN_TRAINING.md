@@ -198,6 +198,9 @@
 
 ## 3. 下一步
 
+> 2026-12-30 主人指示：先用联赛式 Genome v3 GA 把强 genome 做出来，再继续 NN 迁移（见 `docs/LEAGUE_EVOLUTION.md`；NN 各轮到此暂停）。
+
+
 1. ~~**M1 特征编码器**~~：已完成（2026-12-19）——`src/nn/{card-table,encoder}.ts` + `scripts/nn_encoder.py` + `scripts/export-nn-card-table.ts`；`test/nn-encoder.test.ts` 对拍 40 个随机 A2 局面（draft/play/choice、2p/4p、含 fairDraftInfo 非空知识）逐字段一致。
 2. ~~**M1 模型**~~：已完成（2026-12-20）——`src/nn/model.ts`（TS 前向、权重校验/文件解析）、`scripts/nn_model_ref.py`（Python 标准库参考前向）、`tools/nn/model.py`（PyTorch 训练侧：`NnModel`/`collate`/权重导入导出，本机无 torch 未执行、仅 `py_compile`）、`test/nn-model.test.ts`（参数表与 229,932 计数、权重校验、真实样本形状、6 个真实 A2 样本 + 100 组随机输入 TS↔Python 参考 `<1e-5`）。**性能**：2026-12-20 23:00 优化后 draft forward p50 ≈1.75–1.85ms（≈13.05ms → 约 7×），play 约 2.42ms；`<2ms` 在更长 token 序列仍未达，`organize` 完整决策瓶颈是候选生成（≈48–52ms）。后续优化不改变数值。
 3. **M2 BC**：数据/推理管线已完成（2026-12-21）——`pnpm nn:shards`（`src/training/bc-shards.ts`、`scripts/export-nn-shards.ts`、`test/nn-shards.test.ts` 6 例，导出 36,797 样本/246 局到 `data/nn/shards/`，train 30,758 / val 6,039）、`NnPolicy`（`src/nn/policy.ts`）、`bc:eval --policy nn --weights ...`、`tools/nn/dataset.py`（标准库读 shard + `--validate`）、`tools/nn/train_bc.py`（PyTorch 训练：masked CE、val top-1 选最优、导出 `bc-model.json`/`.pt`/report）。**纯 TS 训练已完成**（2026-12-21）：`src/training/nn-trainer.ts` + `scripts/train-bc.ts`，命令：

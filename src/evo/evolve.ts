@@ -249,8 +249,8 @@ export function runEvolution(options: EvolutionOptions): EvolutionResult {
           fitness: entry.score.fitness,
           winRate: entry.score.winRate,
           byOpponent: {
-            random: entry.score.byOpponent.random.winRate,
-            greedy: entry.score.byOpponent.greedy.winRate,
+            random: entry.score.byOpponent.random?.winRate ?? 0,
+            greedy: entry.score.byOpponent.greedy?.winRate ?? 0,
           },
         })}\n`,
         'utf8',
@@ -339,8 +339,8 @@ function validationOf(entry: PopulationEntry, options: EvolutionOptions): Genera
   return {
     winRate: score.winRate,
     byOpponent: {
-      random: score.byOpponent.random.winRate,
-      greedy: score.byOpponent.greedy.winRate,
+      random: score.byOpponent.random?.winRate ?? 0,
+      greedy: score.byOpponent.greedy?.winRate ?? 0,
     },
   };
 }
