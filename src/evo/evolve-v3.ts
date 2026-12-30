@@ -302,7 +302,7 @@ function smoothness(params: GenomeV3Params): number {
   return count === 0 ? 0 : sum / count;
 }
 
-function regularizationPenalty(params: GenomeV3Params, reg: V3Regularization): number {
+export function regularizationPenalty(params: GenomeV3Params, reg: V3Regularization): number {
   const timeValues: number[] = [];
   for (const id of CARD_IDS) {
     for (const value of params.cardTime[id] ?? []) timeValues.push(value);

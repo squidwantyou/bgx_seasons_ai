@@ -3,7 +3,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { evaluateLeagueBatch } from '../src/evo/league-batch.js';
-import { ALL_GROUPS, runLeagueEvolution, wilsonLowerBound } from '../src/evo/evolve-league.js';
+import {
+  ALL_GROUPS,
+  leagueFitnessOf,
+  runLeagueEvolution,
+  wilsonLowerBound,
+  type LeagueFitnessMode,
+} from '../src/evo/evolve-league.js';
 import { createRng } from '../src/rng.js';
 import { mutateGenomeV3 } from '../src/evo/evolve-v3.js';
 import { defaultGenomeV3Params, makeGenomeV3 } from '../src/policy/schema3.js';
@@ -73,6 +79,60 @@ describe('genome v3 league', () => {
     }
     // 默认 genome 对自身只有 50%，达不到缺省 0.55 门槛。
     expect(result.accepted).toBe(false);
+  });
+
+  it('series-min fitness takes the weakest opponent leg', () => {
+    const params = defaultGenomeV3Params();
+    const reg = { lambdaTime: 0, lambdaSmooth: 0, lambdaMacro: 0, lambdaPair: 0 };
+    const score = {
+      games: 300,
+      wins: 180,
+      losses: 120,
+      draws: 0,
+      failures: 0,
+      winRate: 0.6,
+      avgMargin: 0,
+      fitness: 0.6,
+      byOpponent: {
+        a: { games: 100, wins: 70, losses: 30, draws: 0, failures: 0, winRate: 0.7 },
+        b: { games: 100, wins: 60, losses: 40, draws: 0, failures: 0, winRate: 0.6 },
+        c: { games: 100, wins: 50, losses: 50, draws: 0, failures: 0, winRate: 0.5 },
+      },
+    };
+    const mode = (name: LeagueFitnessMode) => leagueFitnessOf(score, params, reg, name);
+    expect(mode('series-min')).toBeCloseTo(0.5, 6);
+    expect(mode('average')).toBeCloseTo(0.6, 6);
+  });
+
+  it('accumulates evaluation evidence across generations and records fitness mode', async () => {
+    const outDir = tempDir();
+    const start = makeGenomeV3(defaultGenomeV3Params());
+    const opponentPath = join(outDir, 'opponent.json');
+    writeFileSync(opponentPath, JSON.stringify(start.params), { encoding: 'utf8' });
+    const result = await runLeagueEvolution({
+      outDir,
+      startGenome: start,
+      opponents: [opponentPath],
+      seriesOpponents: [opponentPath],
+      population: 2,
+      gamesPerGenome: 2,
+      generations: 2,
+      validationGames: 4,
+      trainSeedBase: 11,
+      validationSeedBase: 200_000,
+      eliteCount: 1,
+      tournamentSize: 2,
+      workers: 1,
+      fitnessMode: 'series-min',
+    });
+    const checkpoint = JSON.parse(readFileSync(join(outDir, 'checkpoint.json'), 'utf8')) as {
+      evalHistory: Record<string, { games: number }>;
+      config: { fitnessMode: string };
+    };
+    expect(checkpoint.config.fitnessMode).toBe('series-min');
+    const games = Object.values(checkpoint.evalHistory).map((entry) => entry.games);
+    expect(Math.max(...games)).toBe(4);
+    expect(result.record.seriesChecks).toHaveLength(1);
   });
 
   it('wilson lower bound separates chance from a real edge', () => {

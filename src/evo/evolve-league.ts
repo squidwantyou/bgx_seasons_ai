@@ -15,8 +15,8 @@ import { dirname, resolve } from 'node:path';
 import { AppError } from '../errors.js';
 import { createRng } from '../rng.js';
 import { HeuristicPolicyV3 } from '../policy/heuristic-v3.js';
-import { GENE_GROUP_SPECS, makeGenomeV3, type GeneGroup, type GenomeV3 } from '../policy/schema3.js';
-import { evaluateGenomeV3, type GenomeScore } from './evaluate.js';
+import { GENE_GROUP_SPECS, makeGenomeV3, type GeneGroup, type GenomeV3, type GenomeV3Params } from '../policy/schema3.js';
+import { evaluateGenomeV3, type GenomeScore, type OpponentScore } from './evaluate.js';
 import { loadEngineInfo } from './evolve.js';
 import {
   DEFAULT_REGULARIZATION,
@@ -24,6 +24,7 @@ import {
   initialPopulation,
   loadStartGenome,
   nextPopulation,
+  regularizationPenalty,
   type V3Regularization,
   type V3ScoredGenome,
 } from './evolve-v3.js';
@@ -31,6 +32,108 @@ import type { LeagueBatchJob, LeagueOpponentInput } from './league-batch.js';
 import { seriesChecksOf, type SeriesCheck } from './series.js';
 
 export { wilsonLowerBound, type SeriesCheck } from './series.js';
+
+/**
+ * 联赛选择适应度口径。
+ * - average：沿用「整体胜率 + 0.005×平均分差」。
+ * - series-min：取各对手胜率的最小值 + 分差项，直接对齐系列验收的逐对手门槛，
+ *   避免进化为了拉高强项而牺牲最弱的一条腿。
+ */
+export type LeagueFitnessMode = 'average' | 'series-min';
+
+export function leagueFitnessOf(
+  score: GenomeScore,
+  params: GenomeV3Params,
+  reg: V3Regularization,
+  mode: LeagueFitnessMode = 'average',
+): number {
+  if (mode === 'average') return fitnessOf(score, params, reg);
+  const rates = Object.values(score.byOpponent).map((entry) => entry.winRate);
+  const worst = rates.length > 0 ? Math.min(...rates) : score.winRate;
+  return worst + score.avgMargin * 0.005 - regularizationPenalty(params, reg);
+}
+
+/** 跨代累计评估：同一 genome 在不同 seed 集合上的成绩累加，压低单代选择噪声。 */
+interface EvalTotals {
+  readonly games: number;
+  readonly wins: number;
+  readonly losses: number;
+  readonly draws: number;
+  readonly failures: number;
+  readonly marginSum: number;
+  readonly byOpponent: Readonly<Record<string, Omit<OpponentScore, 'winRate'>>>;
+}
+
+function evalTotalsOf(score: GenomeScore): EvalTotals {
+  const byOpponent: Record<string, Omit<OpponentScore, 'winRate'>> = {};
+  for (const [name, entry] of Object.entries(score.byOpponent)) {
+    byOpponent[name] = {
+      games: entry.games,
+      wins: entry.wins,
+      losses: entry.losses,
+      draws: entry.draws,
+      failures: entry.failures,
+    };
+  }
+  return {
+    games: score.games,
+    wins: score.wins,
+    losses: score.losses,
+    draws: score.draws,
+    failures: score.failures,
+    marginSum: score.avgMargin * score.games,
+    byOpponent,
+  };
+}
+
+function mergeEvalTotals(left: EvalTotals, right: EvalTotals): EvalTotals {
+  const byOpponent: Record<string, Omit<OpponentScore, 'winRate'>> = {};
+  for (const [name, entry] of Object.entries(left.byOpponent)) byOpponent[name] = { ...entry };
+  for (const [name, entry] of Object.entries(right.byOpponent)) {
+    const previous = byOpponent[name];
+    byOpponent[name] = previous
+      ? {
+          games: previous.games + entry.games,
+          wins: previous.wins + entry.wins,
+          losses: previous.losses + entry.losses,
+          draws: previous.draws + entry.draws,
+          failures: previous.failures + entry.failures,
+        }
+      : { ...entry };
+  }
+  return {
+    games: left.games + right.games,
+    wins: left.wins + right.wins,
+    losses: left.losses + right.losses,
+    draws: left.draws + right.draws,
+    failures: left.failures + right.failures,
+    marginSum: left.marginSum + right.marginSum,
+    byOpponent,
+  };
+}
+
+function scoreOfEvalTotals(totals: EvalTotals): GenomeScore {
+  const winRate = totals.games === 0 ? 0 : totals.wins / totals.games;
+  const avgMargin = totals.games === 0 ? 0 : totals.marginSum / totals.games;
+  const byOpponent: Record<string, OpponentScore> = {};
+  for (const [name, entry] of Object.entries(totals.byOpponent)) {
+    byOpponent[name] = {
+      ...entry,
+      winRate: entry.games === 0 ? 0 : entry.wins / entry.games,
+    };
+  }
+  return {
+    games: totals.games,
+    wins: totals.wins,
+    losses: totals.losses,
+    draws: totals.draws,
+    failures: totals.failures,
+    winRate,
+    avgMargin,
+    byOpponent,
+    fitness: winRate + avgMargin * 0.005,
+  };
+}
 
 export interface LeagueProgress {
   readonly generation: number;
@@ -82,6 +185,8 @@ export interface LeagueEvolutionOptions {
   readonly resume?: boolean;
   /** 仅测试/冒烟：截短代数 */
   readonly generationsLimit?: number;
+  /** 选择适应度口径；缺省 average（向后兼容）。 */
+  readonly fitnessMode?: LeagueFitnessMode;
   /** 验收门槛：验证胜率需达到该值才算「远胜」，默认 0.55。 */
   readonly minWinRate?: number;
   readonly onProgress?: (progress: LeagueProgress) => void;
@@ -114,6 +219,7 @@ interface LeagueConfig {
   readonly sigmaScale: number;
   readonly eliteCount: number;
   readonly tournamentSize: number;
+  readonly fitnessMode: LeagueFitnessMode;
   readonly opponents: readonly LeagueOpponentRef[];
   readonly series: readonly LeagueOpponentRef[];
 }
@@ -126,6 +232,8 @@ interface LeagueCheckpoint {
   readonly baseGenome: GenomeV3;
   readonly baseValidation: GenomeScore;
   readonly lastChampion: V3ScoredGenome | null;
+  /** 跨代累计评估（genome id → 累计成绩）；旧 checkpoint 缺失时按空表处理。 */
+  readonly evalHistory: Readonly<Record<string, EvalTotals>>;
   readonly startedAt: number;
   readonly updatedAt: string;
 }
@@ -208,6 +316,7 @@ function checkpointConfigOf(
       | 'sigmaScale'
       | 'eliteCount'
       | 'tournamentSize'
+      | 'fitnessMode'
     >
   > & {
     readonly groups: readonly GeneGroup[];
@@ -228,6 +337,7 @@ function checkpointConfigOf(
     sigmaScale: options.sigmaScale,
     eliteCount: options.eliteCount,
     tournamentSize: options.tournamentSize,
+    fitnessMode: options.fitnessMode,
     opponents: options.refs,
     series: options.seriesRefs,
   };
@@ -248,6 +358,7 @@ function loadCheckpoint(path: string): LeagueCheckpoint {
     lastChampion: raw.lastChampion
       ? { ...raw.lastChampion, genome: makeGenomeV3(raw.lastChampion.genome.params) }
       : null,
+    evalHistory: raw.evalHistory ?? {},
     startedAt: raw.startedAt ?? Date.now(),
     updatedAt: raw.updatedAt ?? new Date().toISOString(),
   };
@@ -350,6 +461,7 @@ export async function runLeagueEvolution(options: LeagueEvolutionOptions): Promi
   const eliteCount = options.eliteCount ?? 4;
   const tournamentSize = options.tournamentSize ?? 3;
   const reg = options.regularization ?? DEFAULT_REGULARIZATION;
+  const fitnessMode = options.fitnessMode ?? 'average';
   const workers = Math.max(1, Math.floor(options.workers ?? 1));
   const checkpointPath = resolve(outDir, 'checkpoint.json');
 
@@ -370,6 +482,7 @@ export async function runLeagueEvolution(options: LeagueEvolutionOptions): Promi
     sigmaScale,
     eliteCount,
     tournamentSize,
+    fitnessMode,
     refs: loaded.refs,
     seriesRefs: loadedSeries.refs,
   });
@@ -400,6 +513,7 @@ export async function runLeagueEvolution(options: LeagueEvolutionOptions): Promi
       baseGenome: options.startGenome,
       baseValidation,
       lastChampion: null,
+      evalHistory: {},
       startedAt: Date.now(),
       updatedAt: new Date().toISOString(),
     };
@@ -427,10 +541,20 @@ export async function runLeagueEvolution(options: LeagueEvolutionOptions): Promi
           )
         : evaluatePopulationLocal(state.population, loaded.inputs, gamesPerGenome, seedBase, maxSteps);
 
+    // 同一 genome 跨代累计各自 seed 集合上的成绩，压低单代选择噪声（winner's curse）。
+    const accumulated: Record<string, EvalTotals> = {};
     const scored: V3ScoredGenome[] = state.population.map((genome) => {
       const score = scoreMap.get(genome.id);
       if (!score) throw new AppError('ERR_CONFIG', `评估结果缺少 genome ${genome.id}`);
-      return { genome, score, fitness: fitnessOf(score, genome.params, reg) };
+      const previous = state.evalHistory[genome.id];
+      const totals = previous ? mergeEvalTotals(previous, evalTotalsOf(score)) : evalTotalsOf(score);
+      accumulated[genome.id] = totals;
+      const effective = scoreOfEvalTotals(totals);
+      return {
+        genome,
+        score: effective,
+        fitness: leagueFitnessOf(effective, genome.params, reg, fitnessMode),
+      };
     });
     scored.sort((left, right) => right.fitness - left.fitness);
     const champion = scored[0];
@@ -449,11 +573,16 @@ export async function runLeagueEvolution(options: LeagueEvolutionOptions): Promi
           sigmaScale,
         )
       : scored.map((entry) => entry.genome);
+    const keptIds = new Set(nextPop.map((genome) => genome.id));
+    const evalHistory = Object.fromEntries(
+      Object.entries(accumulated).filter(([id]) => keptIds.has(id)),
+    );
     state = {
       ...state,
       generation: nextGeneration,
       population: nextPop,
       lastChampion: champion,
+      evalHistory,
       updatedAt: new Date().toISOString(),
     };
     writeJsonAtomic(checkpointPath, state);

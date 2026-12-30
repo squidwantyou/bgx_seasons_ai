@@ -12,7 +12,7 @@
  */
 import { resolve } from 'node:path';
 import { loadStartGenome } from '../src/evo/evolve-v3.js';
-import { runLeagueEvolution } from '../src/evo/evolve-league.js';
+import { runLeagueEvolution, type LeagueFitnessMode } from '../src/evo/evolve-league.js';
 
 interface Args {
   outDir: string;
@@ -33,6 +33,7 @@ interface Args {
   resume: boolean;
   generationsLimit?: number;
   minWinRate: number;
+  fitnessMode: LeagueFitnessMode;
 }
 
 function parseArgs(argv: readonly string[]): Args {
@@ -54,6 +55,7 @@ function parseArgs(argv: readonly string[]): Args {
     workerPath: 'dist-bundle/evolve-league-worker.mjs',
     resume: false,
     minWinRate: 0.55,
+    fitnessMode: 'average',
   };
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];
@@ -133,6 +135,15 @@ function parseArgs(argv: readonly string[]): Args {
         args.minWinRate = Number(value);
         index += 1;
         break;
+      case '--fitness-mode': {
+        const mode = String(value ?? '');
+        if (mode !== 'average' && mode !== 'series-min') {
+          throw new Error(`未知 fitness-mode：${mode}（可选 average / series-min）`);
+        }
+        args.fitnessMode = mode;
+        index += 1;
+        break;
+      }
       case '--resume':
         args.resume = true;
         break;
@@ -169,6 +180,7 @@ async function main(): Promise<void> {
       workerPath: args.workerPath,
       resume: args.resume,
       minWinRate: args.minWinRate,
+      fitnessMode: args.fitnessMode,
     }),
   );
   const result = await runLeagueEvolution({
@@ -188,6 +200,7 @@ async function main(): Promise<void> {
     workers: args.workers,
     workerPath: resolve(args.workerPath),
     minWinRate: args.minWinRate,
+    fitnessMode: args.fitnessMode,
     resume: args.resume,
     ...(args.generationsLimit === undefined ? {} : { generationsLimit: args.generationsLimit }),
     onProgress: (progress) => {

@@ -13,10 +13,11 @@
 - 默认种群 64、每基因组每代训练 96 局 = 48 个种子 × 先后手各 1 局（同一局种子换座位各打一次），对手为 `--opponents` 里的 v3 基因组；实际运行用参数覆盖（r2/r3 用种群 32 × 480 局）。
 - 每代：评估全体 → 精英 4 个原样保留 → 其余 60 个从全体做 size-3 锦标赛选父母 → **均匀交叉**（每基因 45% 父本 / 45% 母本 / 10% 均值）→ **分组变异**（每个基因按 `GENE_SPECS` 的 `mutationProbability` 掷骰、`mutationSigma` 扰动；不同组概率不同，如 weights 0.7、actions 0.35、card 残差 0.05）→ 新种群。变异和交叉**同时**作用于每个子代；连兜底子代也走「双亲交叉 + 变异」，不会退化成纯变异。
 - 训练种子 `seedBase + generation*seedStride`，`seedStride` 默认 `max(100, gamesPerGenome/2)`（保证相邻代种子不重叠；每基因组 480 局时步长 240）；验证种子独立（`validationSeedBase`）。
-- 训练适应度 = `evaluatePolicy` 的 `winRate + 0.005 * avgMargin`，再减去与旧 `evolve-v3.ts` 相同的正则项（`fitnessOf`）。
+- 训练适应度 = `evaluatePolicy` 的 `winRate + 0.005 * avgMargin`，再减去与旧 `evolve-v3.ts` 相同的正则项（`fitnessOf`）。`--fitness-mode series-min` 改用 **各训练对手胜率的最小值** + `0.005 * avgMargin` − 同正则项（`leagueFitnessOf`），直接对齐「每条腿都不能拖后腿」的系列验收口径。
+- **跨代累计评估**：同一 genome（精英会被保留重评）在不同 seed 集合上的成绩累加进 checkpoint 的 `evalHistory`，排名与 `metrics` 使用累计后的有效分；新子代仍只有本代证据。目的：压低 r4 暴露的 480 局/基因组单代选择噪声（winner's curse）。
 - 验收：每次 CLI 调用结束时，对当前 champion 在 `series` 对手上跑 `validationGames` 总局数（默认 1000，单进程；按对手数均分，例如两个系列对手各跑 2000 局需 `--validation-games 4000`）。逐对手要求 `winRate ≥ minWinRate` 且 95% Wilson 下界 `> 0.5`（胜/和局都按 wins 计，保守），并且整体胜率 ≥ `minWinRate`、高于起始基因组验证胜率；全部通过才写 `champion.json`，否则保留起始基因组。`record.seriesChecks` 记录每个对手的局数、胜率、Wilson 下界与是否通过。
 - 可断点续跑：每代后写 `checkpoint.json`（含 population、lastChampion、baseValidation）；`resume` 时复用，`generationsLimit` 支持分块续训。checkpoint 配置包含 `opponents` 与 `series`，旧 checkpoint（没有 `series`）不能直接 resume，需要开新目录。
-- 可选 `eliteCount`、`tournamentSize`、`sigma`、`gamesPerGenome`、`workers`、`workerPath`、`seedStride`、`seriesOpponents`。
+- 可选 `eliteCount`、`tournamentSize`、`sigma`、`gamesPerGenome`、`workers`、`workerPath`、`seedStride`、`seriesOpponents`、`fitnessMode`（`average`/`series-min`，默认 `average`）。checkpoint 配置含 `fitnessMode`，旧 checkpoint（没有该字段）不能 resume，需开新目录。
 
 ## 文件
 
@@ -52,6 +53,7 @@ pnpm exec tsx scripts/evolve-league.ts \
 - `--elite 0` 会关闭精英保留（不建议）。
 - 多个对手用逗号分隔：`--opponents a.json,b.json`。
 - `--series-opponents a.json,b.json` 指定验证/验收的系列对手；缺省等于 `--opponents`。训练/选择仍只用 `--opponents`，验收用 `--series-opponents`。
+- `--fitness-mode average|series-min`：训练/选择的适应度口径，默认 `average`；r5 起用 `series-min`（见下）。
 - 每个系列对手的局数 = `validationGames / 系列对手数`；要「每个对手 2000 局」，2 个对手传 `--validation-games 4000`，3 个传 6000。`--min-win-rate` 是逐对手门槛。
 - 续跑：同一条命令加 `--resume`（读 checkpoint 里的 `baseGenome`/`population`；checkpoint 的配置必须与本次参数完全一致，`--start` 不再决定种群）。
 
@@ -104,6 +106,14 @@ pnpm exec tsx scripts/evolve-league.ts \
 - 配置：pop32×480 局×20 代，8 workers（1GB/worker + 父 2GB，一半 CPU/内存），`--seed-base 5000000 --validation-seed-base 6000000 --min-win-rate 0.53`；产物 `~/seasons-ai/evolve-league/r4/`，日志 `r4.log`。
 - 规则：r4 候选必须对 v3/r2/r3 每个都 ≥53% 且 Wilson 下界 >0.5，且整体验证胜率高于起始基线，才写 `champion.json`。
 - **结果（2026-12-30 22:33 UTC+8 完成，5516s）**：候选 `2ba19fe7c325451c` 系列验证 6000 局 **3213W/2777L/10D/1F = 53.55%**（整体低于基线 r3 的 54.82%）；逐对手：v3 **59.10%**（Wilson 0.5693，过）、r2 **52.35%**（Wilson 0.5016，<53% 未过）、r3 **49.20%**（Wilson 0.4701，<53% 未过）。**未接受**，champion 仍为 r3 `ca06179329be75c1`；训练末代 bestFitness 52.6% vs r3、独立 6000 局仅 49.2%，480 局/基因组的选择噪声仍大，突变+交叉未能突破 r3 局部峰；系列门槛按预期拦下退步候选。
+
+## 2026-12-30 23:04 r5（series-min + 跨代累计，af3 运行中）
+
+- 动机：r4（480 局/基因组单代选择、训练对手仅 r3）的候选训练末代 52.6% vs r3，但独立 6000 局只 49.2% vs r3；两个可攻击原因：(a) 选择口径只看整体 vs r3，与「对每个系列对手都 ≥53%」的验收不对齐；(b) 单代选择噪声大（winner's curse）。
+- 改动：`evolve-league.ts` 新增 `fitnessMode`（`average` / `series-min`）与 `leagueFitnessOf`；`LeagueCheckpoint.evalHistory` 跨代累加每个 genome 的评估（games/wins/losses/draws/failures/marginSum/逐对手计数），排名用累计有效分；CLI `--fitness-mode`。`evolve-v3.ts` 导出 `regularizationPenalty`。测试新增 2 例（series-min 取最弱腿；跨代累计 + fitnessMode 落 checkpoint）。
+- r5 配置（af3）：`--start evolve-league/r3/champion.json`（`ca06179329be75c1`）；训练/系列对手均为 `data/evolve-v3/champion.json,evolve-league/r2/champion.json,evolve-league/r3/champion.json`（v3/r2/r3）；pop 24 × 1920 局（每对手 640 局）× 12 代，8 workers/1GB + 父 2GB；seed-base 7000000（stride 960，不重叠）、validation-seed-base 8000000、`--validation-games 6000 --min-win-rate 0.53 --elite 4 --tournament 3 --sigma 1 --fitness-mode series-min`；产物 `~/seasons-ai/evolve-league/r5/`，日志 `r5.log`。
+- 预计：每代约 10.5 min（r4 实测 ~73 games/s × 46,080 局/代），12 代 ≈ 2.1 h + 验证；2026-12-30 23:04 启动，约 01:30–02:00 完成，**下一班查看 `~/seasons-ai/evolve-league/r5/summary.json`**。
+- 验收规则不变：候选须对 v3/r2/r3 每个 ≥53% 且 Wilson 下界 >0.5、聚合 ≥53% 且高于 base；通过才写 champion.json（届时再按 12-19 授权评估是否更新 chushou）。
 
 ## 当前线上基线（2026-12-30 21:03 起）
 
