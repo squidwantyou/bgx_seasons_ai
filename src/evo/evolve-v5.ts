@@ -7,8 +7,9 @@
  * v5 的差异：
  * - 两个起点（current dice / old dice）一起进初始种群（主人指定的起点 B）。
  * - 每一代结束后，从当前 champion 的当轮训练败局里挑几个代表对局
- *   （按最强对手/座位分层，优先分差最小的败局）；下一代每个突变/杂交子代
- *   必须先在这些代表对局上**全部赢下**才能进入种群。
+ *   （优先当轮其他 genome 已经赢过的，再按对方排名/分差）；下一代每个槽位
+ *   先由 crossover 产生 preMutation，再尝试它的 mutation：子代在代表对局上的
+ *   **自己终局得分之和**必须高于 preMutation，才允许进入种群（不再要求赢局）。
  * - 整数阈值（saveEnergyMonth/saveEnergyReserve）按 ±1 步长变异，修掉 v3 的
  *   delta < 0.5 永远被四舍五入回原值的问题。
  * - 本地单进程执行；worker/checkpoint-resume 后续需要时再加。
@@ -88,7 +89,7 @@ export interface V5LeagueOptions {
   readonly fitnessMode?: V5FitnessMode;
   /** 0 = 关闭代表对局预筛。 */
   readonly hardSeedCount?: number;
-  /** 每个槽位最多尝试多少个候选，超过后取预筛胜场最多的候选兜底。 */
+  /** 每个槽位最多尝试多少个突变，超过后取终局得分提升最大的候选兜底。 */
   readonly hardSeedAttempts?: number;
   readonly onProgress?: (progress: V5LeagueProgress) => void;
 }
@@ -129,6 +130,8 @@ interface ScreenResult {
   readonly ok: boolean;
   readonly wins: number;
   readonly total: number;
+  /** 代表对局上的终局得分差（子代 - 突变前）。 */
+  readonly delta?: number;
 }
 
 interface EvalTotals {
@@ -697,6 +700,7 @@ export function selectRepresentativeSeeds(
   return selected;
 }
 
+/** 旧的“代表对局全部赢下”筛选；保留作对照，当前 runV5League 使用得分提升门。 */
 export function screenAgainstSeeds(
   genome: GenomeV5,
   bank: readonly HardSeed[],
@@ -726,6 +730,50 @@ export function screenAgainstSeeds(
   return { ok: wins === bank.length, wins, total: bank.length };
 }
 
+export interface BankScore {
+  readonly score: number;
+  readonly wins: number;
+  readonly total: number;
+  readonly failures: number;
+}
+
+/** 在一组代表对局上跑 genome，返回“自己的终局得分之和”与胜局数。 */
+export function scoreOnBank(
+  genome: GenomeV5,
+  bank: readonly HardSeed[],
+  opponentByName: ReadonlyMap<string, OpponentSpec>,
+  maxSteps: number,
+): BankScore {
+  if (bank.length === 0) return { score: 0, wins: 0, total: 0, failures: 0 };
+  const policy = new HeuristicPolicyV5(genome.params);
+  let score = 0;
+  let wins = 0;
+  let failures = 0;
+  for (const entry of bank) {
+    const opponent = opponentByName.get(entry.opponent);
+    if (!opponent) fail(`代表对局对手缺失：${entry.opponent}`);
+    try {
+      const result = runA2Game({
+        seed: entry.seed,
+        policy,
+        opponent: opponent.policy,
+        focusSeat: entry.focusSeat,
+        maxSteps,
+        computeHashes: false,
+      });
+      score += result.scores[entry.focusSeat] ?? 0;
+      if (result.winner === entry.focusSeat) wins += 1;
+    } catch (error) {
+      if (error instanceof AppError && error.code === 'ERR_STEP_LIMIT') {
+        failures += 1;
+      } else {
+        throw error;
+      }
+    }
+  }
+  return { score, wins, total: bank.length, failures };
+}
+
 function tournament(
   sorted: readonly V5ScoredGenome[],
   rng: Rng,
@@ -747,7 +795,7 @@ function withScreen(
   eliteCount: number,
   tournamentSize: number,
   sigmaScale: number,
-  screen: ((genome: GenomeV5) => ScreenResult) | undefined,
+  screen: ((preMutation: GenomeV5) => (candidate: GenomeV5) => ScreenResult) | undefined,
   attempts: number,
 ): { population: GenomeV5[]; stats: ScreenStats } {
   const elites = scored.slice(0, Math.min(eliteCount, size)).map((entry) => entry.genome);
@@ -759,22 +807,22 @@ function withScreen(
     guard += 1;
     const left = tournament(scored, rng, tournamentSize).genome;
     const right = tournament(scored, rng, tournamentSize).genome;
-    const child = mutateGenomeV5(crossoverGenomeV5(left, right, groups, rng), groups, rng, sigmaScale);
-    if (seen.has(child.id)) continue;
+    const preMutation = crossoverGenomeV5(left, right, groups, rng);
     if (!screen) {
+      const child = mutateGenomeV5(preMutation, groups, rng, sigmaScale);
+      if (seen.has(child.id)) continue;
       seen.add(child.id);
       population.push(child);
       continue;
     }
-    let bestFailed: { genome: GenomeV5; wins: number } | null = null;
+    const check = screen(preMutation);
+    let bestFailed: { genome: GenomeV5; metric: number } | null = null;
     let accepted = false;
     for (let attempt = 0; attempt < attempts; attempt += 1) {
-      const candidate = attempt === 0
-        ? child
-        : mutateGenomeV5(crossoverGenomeV5(left, right, groups, rng), groups, rng, sigmaScale);
+      const candidate = mutateGenomeV5(preMutation, groups, rng, sigmaScale);
       if (seen.has(candidate.id)) continue;
       stats.attempts += 1;
-      const result = screen(candidate);
+      const result = check(candidate);
       if (result.ok) {
         stats.passed += 1;
         seen.add(candidate.id);
@@ -783,7 +831,8 @@ function withScreen(
         break;
       }
       stats.failed += 1;
-      if (bestFailed === null || result.wins > bestFailed.wins) bestFailed = { genome: candidate, wins: result.wins };
+      const metric = result.delta ?? result.wins;
+      if (bestFailed === null || metric > bestFailed.metric) bestFailed = { genome: candidate, metric };
     }
     if (accepted) continue;
     if (bestFailed) {
@@ -927,7 +976,19 @@ export function runV5League(options: V5LeagueOptions): V5LeagueResult {
     let stats: ScreenStats = { attempts: 0, passed: 0, failed: 0, fallbacks: 0 };
     if (generation + 1 < generations) {
       const screen = hardSeedCount > 0 && nextBank.length > 0
-        ? (candidate: GenomeV5) => screenAgainstSeeds(candidate, nextBank, opponentByName, maxSteps)
+        ? (preMutation: GenomeV5) => {
+            const baseline = scoreOnBank(preMutation, nextBank, opponentByName, maxSteps);
+            return (candidate: GenomeV5): ScreenResult => {
+              const result = scoreOnBank(candidate, nextBank, opponentByName, maxSteps);
+              const delta = result.score - baseline.score;
+              return {
+                ok: result.failures === 0 && delta > 0,
+                wins: result.wins,
+                total: nextBank.length,
+                delta,
+              };
+            };
+          }
         : undefined;
       const next = withScreen(
         scored,

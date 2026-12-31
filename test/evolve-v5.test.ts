@@ -7,11 +7,14 @@ import {
   mutateGenomeV5,
   playGamesV5,
   scoreFromGames,
+  scoreOnBank,
   selectHardSeeds,
   selectRepresentativeSeeds,
   type V5GameResult,
 } from '../src/evo/evolve-v5.js';
 import { createRng } from '../src/rng.js';
+import { runA2Game } from '../src/engine/a2.js';
+import { HeuristicPolicyV5 } from '../src/policy/heuristic-v5.js';
 import { HeuristicPolicyV3 } from '../src/policy/heuristic-v3.js';
 import {
   canonicalGenomeV5Object,
@@ -172,5 +175,33 @@ describe('genome v5 GA operators', () => {
     });
     const actual = scoreFromGames(playGamesV5(genome, [opponent], games, seedBase, 1000));
     expect(actual).toEqual(expected);
+  });
+
+  it('scoreOnBank 用代表对局的自己终局得分之和，不是胜负或分差', () => {
+    const genome = makeGenomeV5(defaultGenomeV5Params());
+    const opponent = {
+      name: 'v3-default',
+      policy: new HeuristicPolicyV3(defaultGenomeV3Params()),
+    };
+    const seed = 'unit-score-bank';
+    const result = runA2Game({
+      seed,
+      policy: new HeuristicPolicyV5(genome.params),
+      opponent: opponent.policy,
+      focusSeat: 0,
+      maxSteps: 1000,
+      computeHashes: false,
+    });
+    const score = scoreOnBank(
+      genome,
+      [{ seed, opponent: opponent.name, focusSeat: 0, margin: 0, kind: 'loss' }],
+      new Map([[opponent.name, opponent]]),
+      1000,
+    );
+    expect(score.total).toBe(1);
+    expect(score.score).toBe(result.scores[0]);
+    expect(score.wins).toBe(result.winner === 0 ? 1 : 0);
+    expect(score.failures).toBe(0);
+    expect(scoreOnBank(genome, [], new Map(), 1000)).toEqual({ score: 0, wins: 0, total: 0, failures: 0 });
   });
 });
