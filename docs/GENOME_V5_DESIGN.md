@@ -355,3 +355,32 @@ pilot-2 结果（`data/evolve-v5/pilot-2/`）：
 同时单基因严格得分门的通过率只有 ~0.9%，且通过是否代表真实改进也很弱。
 下一步应先加训练局数（至少 300–600 局/基因组）或固定更大验证集评估，再决定是否保留
 代表对局门；可以用 af3 夜间继续。
+
+## 11. 加大训练局数到 320 局/基因组（2026-12-31 23:03 启动，af3 8 seed）
+
+按 §10 的诊断，本轮只改「每基因组的训练局数」与验证样本量，其余口径保持不变
+（mutation-only、每次只改 1 个基因、代表对局终局得分严格更高门、pop10、精英 4、
+tournament 3、sigma 1、series-min、训练对手 r5+r6、起点仍为两个澳门分起点）。
+
+| 参数 | §10（8 seed） | 本轮（8 seed） |
+|---|---:|---:|
+| 每基因组训练局数 | 32（r5/r6 各 16） | **320**（r5/r6 各 160） |
+| 代数 | 30 | 16 |
+| 训练 seedBase | 13M..27M（步长 2M） | **31M..45M**（步长 2M） |
+| 验证 | 仅 r6，600 局，seedBase 30M | **r5+r6 各 1200 局（共 2400）**，seedBase 60M |
+
+- seed 不重叠：校验要求 `seedBase + generations*seedStride < validationSeedBase`；
+  本轮 stride=160、16 代 → 最大 45,002,560 < 60,000,000。
+- 启动：af3，8 个独立单进程（16 vCPU 的一半），`--max-old-space-size=1024`；脚本
+  `~/seasons-ai/data/evolve-v5/launch-pow320.sh`，日志 `~/seasons-ai/data/evolve-v5/pow-<seed>m.log`，
+  产物在 `~/seasons-ai/data/evolve-v5/pow-<seed>m/`（`summary.json`、`best.json`、`champion.json`、
+  `metrics.jsonl`、`champions/`）。
+- 验收口径不变：逐验证对手 winRate ≥ 0.53、Wilson 下界 > 0.5、整体 ≥0.53 且高于 baseline。
+  v5 起点目前对 r5/r6 只有约 35–40%，预计本轮仍是诊断性结果，不改变 chushou
+  （线上仍 r5 `35b0508a95ab3909`）。
+- 动机：§10 的 32 局/基因组下，单基因突变在代表对局上 195/200 次 delta=0，
+  选择在拟合当轮种子；本轮把每个基因组的训练信号放大 10 倍，并把验证从 600 局扩到 2400 局。
+- 状态：**运行中**（2026-12-31 23:03 CST 启动）。下一班先看
+  `~/seasons-ai/data/evolve-v5/pow-*/summary.json` 与日志末尾的 `progress` / `done`，
+  比较各 seed 候选对 r5/r6 的验证结果与 baseline；若出现明显优于起点的候选，再用新鲜 seed
+  做公平复核，并对着 v5 系列/线上 r5 评估是否值得继续。
