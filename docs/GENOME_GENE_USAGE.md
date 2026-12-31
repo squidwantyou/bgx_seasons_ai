@@ -243,6 +243,9 @@ actions.endTurnBase + MAC(endTurn) + thresholds.endTurnBias
    `cards.draft` 目前是“替换”而非“在它之上加残差”，而且被 `draftPrior` 关掉了。
 5. **对局长度/季节窗口**：`timeBias`/`cardTime` 的季节上下文会进入 summon、activate、
    draft-pick、organize、牺牲选择的值；不进入 badge/transmute/dice/end-turn 的直接分。
-6. **v3 的特征全部来自公开 view**；v4 搜索若想在线上有效，需要合法的隐藏信息估计
+6. **draft / organize 阶段 `view.month` 恒为 0**（实测 1 局），所以 `timeBias` 和
+   `cardTime` 在轮抽/组牌阶段只取到 season 0；`timeBias[1..11]` 与
+   `cardTime[id][1..11]` 只在 play 阶段起作用。
+7. **v3 的特征全部来自公开 view**；v4 搜索若想在线上有效，需要合法的隐藏信息估计
     （当前做法是抽样重建，不是真实状态）。`draftInfo`（自己的公平轮抽知识）目前只被
     NN/BC 用，v3 完全没用。
