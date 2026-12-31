@@ -5,6 +5,7 @@ import {
   crossoverGenomeV5,
   initialPopulationV5,
   mutateGenomeV5,
+  mutateOneGeneV5,
   playGamesV5,
   scoreFromGames,
   scoreOnBank,
@@ -37,7 +38,35 @@ function game(overrides: Partial<V5GameResult>): V5GameResult {
   };
 }
 
+function leafDiffCount(left: unknown, right: unknown): number {
+  if (typeof left !== 'object' || left === null || typeof right !== 'object' || right === null) {
+    return Object.is(left, right) ? 0 : 1;
+  }
+  if (Array.isArray(left) !== Array.isArray(right)) return 1;
+  const leftRecord = left as Record<string, unknown>;
+  const rightRecord = right as Record<string, unknown>;
+  const keys = new Set([...Object.keys(leftRecord), ...Object.keys(rightRecord)]);
+  let count = 0;
+  for (const key of keys) count += leafDiffCount(leftRecord[key], rightRecord[key]);
+  return count;
+}
+
 describe('genome v5 GA operators', () => {
+  it('每次 mutation 只改变一个基因', () => {
+    const base = makeGenomeV5(defaultGenomeV5Params());
+    const rng = createRng('v5-one-gene');
+    for (let index = 0; index < 40; index += 1) {
+      const child = mutateOneGeneV5(base, ALL_V5_GROUPS, rng, 1);
+      expect(child.id).not.toBe(base.id);
+      expect(
+        leafDiffCount(
+          canonicalGenomeV5Object(base.params),
+          canonicalGenomeV5Object(child.params),
+        ),
+      ).toBe(1);
+    }
+  });
+
   it('整数阈值按 ±1 步长变异，不再被四舍五入卡住', () => {
     const base = makeGenomeV5(defaultGenomeV5Params());
     const rng = createRng('v5-integer-threshold');

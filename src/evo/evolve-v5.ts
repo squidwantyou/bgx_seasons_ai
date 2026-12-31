@@ -1,15 +1,16 @@
 /**
  * Genome v5 联赛 GA。
  *
- * 与 v3 league 的相同点：精英保留 / 锦标赛选择 / 45-45-10 均匀交叉 /
- * 分组三角变异 / series-min 适应度 / 跨代累计评估 / 正则化。
+ * 与 v3 league 的相同点：精英保留 / 锦标赛选择 / series-min 适应度 /
+ * 跨代累计评估 / 正则化。
  *
  * v5 的差异：
  * - 两个起点（current dice / old dice）一起进初始种群（主人指定的起点 B）。
  * - 每一代结束后，从当前 champion 的当轮训练败局里挑几个代表对局
  *   （优先当轮其他 genome 已经赢过的，再按对方排名/分差）；下一代每个槽位
- *   先由 crossover 产生 preMutation，再尝试它的 mutation：子代在代表对局上的
- *   **自己终局得分之和**必须高于 preMutation，才允许进入种群（不再要求赢局）。
+ *   只做 mutation、不做 crossover；一个子代只改一个基因：子代在代表对局上的
+ *   **自己终局得分之和**必须高于突变前的父本，才允许进入种群（不要求赢局）。
+ *   选哪个基因按 GENE_SPECS 的 per-gene mutationProbability 加权。
  * - 整数阈值（saveEnergyMonth/saveEnergyReserve）按 ±1 步长变异，修掉 v3 的
  *   delta < 0.5 永远被四舍五入回原值的问题。
  * - 本地单进程执行；worker/checkpoint-resume 后续需要时再加。
@@ -231,6 +232,49 @@ export function mutateGenomeV5(
   return makeGenomeV5(root);
 }
 
+/**
+ * 只改一个基因。按 GENE_SPECS 的 mutationProbability 加权选择基因，
+ * 使用该基因自己的 sigma / 边界；整数阈值用 ±1。
+ * 若一次改动被取整/边界夹回原值，则换一个基因/重试，保证实际发生一次改变。
+ */
+export function mutateOneGeneV5(
+  input: GenomeV5,
+  groups: readonly GeneGroup[],
+  rng: Rng,
+  sigmaScale = 1,
+): GenomeV5 {
+  const root = canonicalGenomeV5Object(input.params);
+  const active = new Set(groups);
+  const eligible = GENE_SPECS.filter((spec) => active.has(spec.group));
+  if (eligible.length === 0) return input;
+  const totalWeight = eligible.reduce((sum, spec) => sum + spec.mutationProbability, 0);
+  if (totalWeight <= 0) return input;
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    let roll = rng.next() * totalWeight;
+    let chosen = eligible[eligible.length - 1]!;
+    for (const spec of eligible) {
+      roll -= spec.mutationProbability;
+      if (roll <= 0) {
+        chosen = spec;
+        break;
+      }
+    }
+    const path = pathOf(chosen.key, chosen.group);
+    const current = getAt(root, path);
+    let next: number;
+    if (isIntegerGene(chosen.key)) {
+      next = Math.round(clamp(current + (rng.next() < 0.5 ? -1 : 1), chosen.min, chosen.max));
+    } else {
+      const delta = (rng.next() + rng.next() - 1) * chosen.mutationSigma * sigmaScale;
+      next = Math.round(clamp(current + delta, chosen.min, chosen.max) * 10_000) / 10_000;
+    }
+    if (next === current) continue;
+    setAt(root, path, next);
+    return makeGenomeV5(root);
+  }
+  return input;
+}
+
 export function crossoverGenomeV5(
   left: GenomeV5,
   right: GenomeV5,
@@ -272,7 +316,7 @@ export function initialPopulationV5(
     const base = unique[index % unique.length]!;
     index += 1;
     guard += 1;
-    const child = mutateGenomeV5(base, groups, rng, sigmaScale);
+    const child = mutateOneGeneV5(base, groups, rng, sigmaScale);
     if (seen.has(child.id)) continue;
     seen.add(child.id);
     population.push(child);
@@ -280,7 +324,7 @@ export function initialPopulationV5(
   while (population.length < size) {
     const base = unique[index % unique.length]!;
     index += 1;
-    population.push(mutateGenomeV5(base, groups, rng, sigmaScale * 2));
+    population.push(mutateOneGeneV5(base, groups, rng, sigmaScale * 2));
   }
   return population;
 }
@@ -805,22 +849,21 @@ function withScreen(
   let guard = 0;
   while (population.length < size && guard < size * 20) {
     guard += 1;
-    const left = tournament(scored, rng, tournamentSize).genome;
-    const right = tournament(scored, rng, tournamentSize).genome;
-    const preMutation = crossoverGenomeV5(left, right, groups, rng);
+    const parent = tournament(scored, rng, tournamentSize).genome;
     if (!screen) {
-      const child = mutateGenomeV5(preMutation, groups, rng, sigmaScale);
-      if (seen.has(child.id)) continue;
+      const child = mutateOneGeneV5(parent, groups, rng, sigmaScale);
+      if (child.id === parent.id || seen.has(child.id)) continue;
       seen.add(child.id);
       population.push(child);
       continue;
     }
-    const check = screen(preMutation);
+    // “突变前”就是被选中的父本；没有 crossover。
+    const check = screen(parent);
     let bestFailed: { genome: GenomeV5; metric: number } | null = null;
     let accepted = false;
     for (let attempt = 0; attempt < attempts; attempt += 1) {
-      const candidate = mutateGenomeV5(preMutation, groups, rng, sigmaScale);
-      if (seen.has(candidate.id)) continue;
+      const candidate = mutateOneGeneV5(parent, groups, rng, sigmaScale);
+      if (candidate.id === parent.id || seen.has(candidate.id)) continue;
       stats.attempts += 1;
       const result = check(candidate);
       if (result.ok) {
@@ -841,9 +884,14 @@ function withScreen(
       population.push(bestFailed.genome);
     }
   }
-  while (population.length < size) {
+  let fallbackGuard = 0;
+  while (population.length < size && fallbackGuard < size * 100) {
+    fallbackGuard += 1;
     const base = elites.length > 0 ? elites[population.length % elites.length]! : scored[0]!.genome;
-    population.push(mutateGenomeV5(base, groups, rng, sigmaScale * 2));
+    const child = mutateOneGeneV5(base, groups, rng, sigmaScale * 2);
+    if (seen.has(child.id)) continue;
+    seen.add(child.id);
+    population.push(child);
   }
   return { population, stats };
 }
@@ -915,7 +963,7 @@ export function runV5League(options: V5LeagueOptions): V5LeagueResult {
     starts,
     populationSize,
     groups,
-    createRng(`evolve-v5:init:${starts.map((genome) => genome.id).join(':')}`),
+    createRng(`evolve-v5:init:${trainSeedBase}:${starts.map((genome) => genome.id).join(':')}`),
     sigmaScale,
   );
   let evalHistory: Record<string, EvalTotals> = {};
@@ -994,7 +1042,7 @@ export function runV5League(options: V5LeagueOptions): V5LeagueResult {
         scored,
         populationSize,
         groups,
-        createRng(`evolve-v5:${generation}`),
+        createRng(`evolve-v5:${trainSeedBase}:${generation}`),
         eliteCount,
         tournamentSize,
         sigmaScale,
