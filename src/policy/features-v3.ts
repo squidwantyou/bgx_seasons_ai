@@ -6,135 +6,33 @@
  * weights/actions/cards/elements/thresholds 取 v1/v2 默认值时，
  * 这里的分数应与 `scoreAction` 逐动作一致。
  */
-import { CARD_BY_ID } from '@bgx/seasons/server/cards/base';
 import type {
-  Element,
   SeasonsAction,
   SeasonsCardView,
   SeasonsGameView,
-  SeasonsPlayerView,
 } from '@bgx/seasons/protocol/seasons';
 import { cardDefOf, estimateCard } from './features.js';
 import { DEFAULT_DRAFT_MODEL } from '../draft/default-model.js';
 import { draftCardScore } from '../draft/model.js';
-import type { GenomeV3Params, MacroFeature, MacroGroup } from './schema3.js';
+import type { GenomeV3Params } from './schema3.js';
+import {
+  ELEMENT_LIST,
+  cardGroup,
+  cardKeyOf,
+  choiceUidScore,
+  contextValue,
+  createScoreContextBase,
+  macroOf,
+  playerOf,
+  seasonOfMonth,
+  type ScoreContextBase,
+} from './scoring-common.js';
 
-const ELEMENT_LIST: readonly Element[] = ['water', 'air', 'fire', 'earth'];
+export { cardKeyOf, seasonOfMonth } from './scoring-common.js';
 
-/** 稳定卡牌 key：复制牌用原始牌面，普通牌用 i。 */
-export function cardKeyOf(card: SeasonsCardView): number {
-  return card.printedId ?? card.i;
-}
-
-export function seasonOfMonth(month: number): number {
-  const season = Math.floor(month / 3);
-  return Math.min(11, Math.max(0, season));
-}
-
-export interface ScoreContextV3 {
-  readonly season: number;
-  readonly pairByCard: ReadonlyMap<number, number>;
-  readonly macroByGroup: ReadonlyMap<MacroGroup, number>;
+export interface ScoreContextV3 extends ScoreContextBase {
   /** Use the causal BGA winner prior for draft-pick (default: true). */
   readonly draftPrior: boolean;
-}
-
-function playerOf(view: SeasonsGameView, seat: number): SeasonsPlayerView | undefined {
-  return view.players[seat];
-}
-
-function cardTypeOf(card: SeasonsCardView): string | undefined {
-  return CARD_BY_ID.get(cardKeyOf(card))?.type ?? cardDefOf(card)?.type;
-}
-
-function countPlayedType(player: SeasonsPlayerView | undefined, type: string): number {
-  if (!player) return 0;
-  let count = 0;
-  for (const card of player.played) if (cardTypeOf(card) === type) count += 1;
-  return count;
-}
-
-function macroFeatures(player: SeasonsPlayerView | undefined): Record<MacroFeature, number> {
-  const magicItems = countPlayedType(player, 'magic_item');
-  const familiars = countPlayedType(player, 'familiar');
-  return {
-    magicItems: Math.min(magicItems, 5) / 5,
-    familiars: Math.min(familiars, 5) / 5,
-    crystals: Math.min(player?.crystals ?? 0, 50) / 50,
-    gauge: Math.min(player?.gauge ?? 0, 15) / 15,
-    hand: Math.min(player?.handCount ?? 0, 9) / 9,
-  };
-}
-
-function dot(left: readonly number[], right: readonly number[]): number {
-  let total = 0;
-  for (let index = 0; index < 4; index += 1) {
-    total += (left[index] ?? 0) * (right[index] ?? 0);
-  }
-  return total;
-}
-
-function ownCardIds(view: SeasonsGameView, seat: number): number[] {
-  const player = playerOf(view, seat);
-  if (!player) return [];
-  const ids = new Set<number>();
-  for (const card of player.hand ?? []) ids.add(cardKeyOf(card));
-  for (const card of player.played) ids.add(cardKeyOf(card));
-  for (const card of player.draftHand ?? []) ids.add(cardKeyOf(card));
-  for (const card of player.drafted ?? []) ids.add(cardKeyOf(card));
-  return [...ids];
-}
-
-function oppCardIds(view: SeasonsGameView, seat: number): number[] {
-  const player = view.players[1 - seat];
-  if (!player) return [];
-  return [...new Set(player.played.map(cardKeyOf))];
-}
-
-function pairScores(
-  view: SeasonsGameView,
-  seat: number,
-  params: GenomeV3Params,
-): Map<number, number> {
-  const own = ownCardIds(view, seat);
-  const opp = oppCardIds(view, seat);
-  const scores = new Map<number, number>();
-  for (const id of params.pairSynergy ? Object.keys(params.pairSynergy).map(Number) : []) {
-    const synergy = params.pairSynergy[id];
-    const counter = params.pairCounter[id];
-    let score = 0;
-    if (synergy) {
-      for (const other of own) {
-        if (other === id) continue;
-        const otherVector = params.pairSynergy[other];
-        if (otherVector) score += dot(synergy, otherVector);
-      }
-    }
-    if (counter) {
-      for (const other of opp) {
-        const otherCounter = params.pairCounter[other];
-        if (otherCounter) score += dot(counter.out, otherCounter.in);
-      }
-    }
-    scores.set(id, score);
-  }
-  return scores;
-}
-
-function macroScore(
-  view: SeasonsGameView,
-  seat: number,
-  params: GenomeV3Params,
-  group: MacroGroup,
-): number {
-  const self = macroFeatures(playerOf(view, seat));
-  const opp = macroFeatures(view.players[1 - seat]);
-  const table = params.macro[group];
-  let score = 0;
-  for (const feature of Object.keys(table.self) as MacroFeature[]) {
-    score += table.self[feature] * self[feature] + table.opp[feature] * opp[feature];
-  }
-  return score;
 }
 
 export function createScoreContextV3(
@@ -143,38 +41,10 @@ export function createScoreContextV3(
   params: GenomeV3Params,
   options: { readonly draftPrior?: boolean } = {},
 ): ScoreContextV3 {
-  const pairByCard = pairScores(view, seat, params);
-  const macroByGroup = new Map<MacroGroup, number>();
-  for (const group of Object.keys(params.macro) as MacroGroup[]) {
-    macroByGroup.set(group, macroScore(view, seat, params, group));
-  }
   return {
-    season: seasonOfMonth(view.month),
-    pairByCard,
-    macroByGroup,
+    ...createScoreContextBase(view, seat, params),
     draftPrior: options.draftPrior ?? true,
   };
-}
-
-function contextValue(
-  params: GenomeV3Params,
-  card: SeasonsCardView,
-  context: ScoreContextV3,
-): number {
-  const id = cardKeyOf(card);
-  return (
-    (params.cardTime[id]?.[context.season] ?? 0) +
-    (params.timeBias[context.season] ?? 0) +
-    (context.pairByCard.get(id) ?? 0)
-  );
-}
-
-function macroOf(context: ScoreContextV3, group: MacroGroup): number {
-  return context.macroByGroup.get(group) ?? 0;
-}
-
-function cardGroup(card: SeasonsCardView, prefix: 'draft' | 'summon'): MacroGroup {
-  return cardTypeOf(card) === 'magic_item' ? `${prefix}_magic` : `${prefix}_familiar`;
 }
 
 export function energyValueV3(
@@ -348,27 +218,6 @@ function badgeScoreV3(
   return score + macroOf(context, 'badge');
 }
 
-function uidScoreV3(
-  uids: readonly number[],
-  view: SeasonsGameView,
-  player: SeasonsPlayerView | undefined,
-  params: GenomeV3Params,
-  context: ScoreContextV3,
-): number {
-  if (!player || uids.length === 0) return 0;
-  let score = 0;
-  for (const uid of uids) {
-    const inPlay = player.played.find((card) => card.u === uid);
-    const inHand = player.hand?.find((card) => card.u === uid);
-    const card = inPlay ?? inHand;
-    if (!card) continue;
-    const value = energyValueV3(card, params, context);
-    score += view.pendingChoice?.kind === 'sacrifice_cards' ? -value : value;
-    if (inPlay && view.pendingChoice?.kind === 'sacrifice_cards') score -= 0.5;
-  }
-  return score;
-}
-
 function choiceScoreV3(
   action: Extract<SeasonsAction, { type: 'resolve-choice' }>,
   view: SeasonsGameView,
@@ -408,11 +257,15 @@ function choiceScoreV3(
           ? record['uids'].filter((item): item is number => typeof item === 'number')
           : []),
       ];
-      score = uidScoreV3(uids, view, player, params, context);
+      score = choiceUidScore(uids, player, view.pendingChoice?.kind, (card) =>
+        energyValueV3(card, params, context),
+      );
     }
   } else if (Array.isArray(choice)) {
     const uids = choice.filter((item): item is number => typeof item === 'number');
-    score = uidScoreV3(uids, view, player, params, context);
+    score = choiceUidScore(uids, player, view.pendingChoice?.kind, (card) =>
+      energyValueV3(card, params, context),
+    );
   }
   return score + macroOf(context, 'choice');
 }

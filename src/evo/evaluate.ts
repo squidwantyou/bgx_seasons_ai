@@ -9,6 +9,7 @@ import { runA2Game } from '../engine/a2.js';
 import { GreedyPolicy } from '../policy/greedy.js';
 import { HeuristicPolicy } from '../policy/heuristic.js';
 import { HeuristicPolicyV3 } from '../policy/heuristic-v3.js';
+import { HeuristicPolicyV5 } from '../policy/heuristic-v5.js';
 import { PlannerPolicyV4 } from '../policy/planner-v4.js';
 import { defaultParams, type SeasonsParams } from '../policy/params.js';
 import { RandomLegalPolicy } from '../policy/random.js';
@@ -16,6 +17,7 @@ import type { SeasonsPolicy } from '../policy/types.js';
 import type { Genome } from './genome.js';
 import type { GenomeV3 } from '../policy/schema3.js';
 import type { GenomeV4 } from '../policy/schema4.js';
+import type { GenomeV5 } from '../policy/schema5.js';
 
 export type OpponentName = string;
 
@@ -159,6 +161,10 @@ export function evaluateGenomeV3(genome: GenomeV3, options: EvaluateOptions): Ge
 
 export function evaluateGenomeV4(genome: GenomeV4, options: EvaluateOptions): GenomeScore {
   return evaluatePolicy(new PlannerPolicyV4(genome.params), defaultParams(), options);
+}
+
+export function evaluateGenomeV5(genome: GenomeV5, options: EvaluateOptions): GenomeScore {
+  return evaluatePolicy(new HeuristicPolicyV5(genome.params), defaultParams(), options);
 }
 
 export function paramsOf(genome: Genome): SeasonsParams {

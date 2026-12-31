@@ -2,6 +2,9 @@
 
 > 2026-12-31。对应代码：`src/policy/features-v3.ts`、`src/policy/heuristic-v3.ts`、
 > `src/policy/planner-v4.ts`、`src/policy/schema3.ts`、`src/policy/schema4.ts`。
+> **2026-12-31 12:58 注**：本文是 v3/v4 的用法。v5 已按主人指示精简为
+> 1435 个基因（EV = `cards.value + CTX`，骰子软编码），见
+> [`GENOME_V5_DESIGN.md`](GENOME_V5_DESIGN.md)。
 > 所有打分都只使用**公开 view**（v3）；v4 的 planner 在线上只能使用
 > `src/policy/view-state.ts` 重建出来的猜测状态（等价的 view-only），否则回退 v3。
 
