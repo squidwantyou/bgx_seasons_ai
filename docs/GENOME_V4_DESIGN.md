@@ -1,0 +1,129 @@
+# Genome v4 设计：先验 + 全局 rollout 规划器
+
+> 2026-12-31。v4 是**新结构**，不是继续加宽 v3 线性特征。v3 系列停止进化；
+> 新结构 = 一个完整的 v3 `prior`（动作打分器/rollout 策略）+ `planner`（搜索预算与窗口）。
+
+## 0. v3 系列的经验（为什么停）
+
+1. **线性动作分 + 低秩交互有天花板**。v3 有 2699 基因：95 张牌 × value/draft/activation、
+   12 季时间偏置、95×12 牌×季、macro 9×2×5、pairSynergy 95×4、pairCounter 95×2×4。
+   联赛逐轮只把 vs v3 胜率从 49.9% 推到 55.9%（r5），r6 候选 53.75%、未过系列验收。
+   每轮都要更大的训练局数才能把选择噪声压下去，边际收益递减。
+2. **特征再强，短视线性打分仍看不见真实后果**。人类 BC / NN / PPO 在 v3 上最高 49.5%；
+   NN value + 1-ply 增量搜索甚至掉到 14.25%（对弱基线）——不是 NN 的错，是“用近似价值
+   替代整局”太粗糙。
+3. **整局 rollout 是质变**。把候选动作交给真实引擎，用 prior 打到终局比较终局分差
+   （临时脚本 24 局对 v3 冠军 22-2 = 91.7%）。规则引擎里已有的能量/水晶/牌组合/时序
+   信息，远比 `estimateCard` 的特征丰富；搜索直接消费真实状态转移。
+4. **先验仍重要**。rollout 策略就是 prior；先验越强，终局均值越准、候选排序越靠谱。
+   v4 保留 v3 先验作为可复用资产（warm start from r5 champion），只把“搜索预算”做成
+   新的可进化基因。
+
+## 1. 结构
+
+```ts
+interface GenomeV4Params {
+  schema: 4;
+  game: 'seasons';
+  players: 2;
+  policy: 'planner-v4';
+  cardPoolHash: string;
+  prior: GenomeV3Params;        // 2699 基因，完整 v3
+  planner: PlannerParams;       // 新：搜索预算/窗口
+}
+
+interface PlannerParams {
+  candidateLimit: number;   // 0=全部；2=只 rollout prior 前 2 名
+  marginThreshold: number;  // prior 前二差距大于此值就不搜
+  playouts: number;         // 每个候选独立 rollout 次数
+  minMonth: number;         // 从第几个月开始搜（0..35）
+  maxMonth: number;         // 搜到第几个月（0..35）
+}
+```
+
+与 v3 的接口差异：策略实现 `StateAwarePolicy.decideWithState(state, view, candidates, ctx)`
+（v3 的 `decide` 只有 view，无法在候选间模拟）。`src/policy/planner-v4.ts`：
+
+- 只在 `view.phase === 'play'` 且候选数 > 1、月份在 `[minMonth, maxMonth]` 内时搜索；
+  draft / ended 直接走 prior。
+- 用 prior 的 `scoreActionV3` 给出 base 分（含 summon 阈值与 end-turn 偏置），排序。
+- 若 base 前二差 > `marginThreshold`，回退 prior 决策。
+- 取前 `candidateLimit` 名（0 = 全部）；对每个候选做 `playouts` 次完整 rollout：
+  `seasons.reduce(state, seat, action, {now:0, rng:createRng(roundSeed)})`，
+  然后由 prior 按 `generateCandidates` + `decide` 打到终局，取终局分差。
+- **common random numbers**：同一 playout 轮次里每个候选都用同一种子新建 RNG，
+  减小候选间比较的随机性。平局按 base 分高的候选。
+- 选平均终局分差最大的候选。
+
+搜索是**无参数更新**的（不改 prior 权重），所以 v4 的进化只动 `planner` 五个基因；
+`prior` 作为固定 warm-start。后续若要更强，可再联合进化 prior 的小子集或学习价值截断。
+
+## 2. 规划器基因的进化
+
+`scripts/evolve-v4.ts`：planner 基因 GA（精英保留 + 锦标赛选择 + 均匀交叉 + 逐基因变异），
+适应度 = `winRate + 0.005 × avgMargin`（两个对手聚合），每个 genome 用同一批 pair seed
+（配对比较），子进程调用 `scripts/evaluate-v4.ts`。运行记录在 `data/evolve-v4/`
+（`generation-*.json`、`result.json`、`best.json`）。
+
+本轮运行（2026-12-31，8-9 分钟；`data/evolve-v4/result.json`）：
+
+| 代 | genome | planner（limit, margin, playouts, 月份窗） | 训练 16 局胜率 | avgMargin | fitness |
+|---|---|---|---:|---:|---:|
+| 0 | `0b9624d4db16f7ad`（起点，v3 r5 prior） | 2, 1000, 1, 0–35 | 75.00% (12-4) | 33.25 | 0.9163 |
+| 0 | `74e68419bf070c21` | 6, 1000, 1, 20–35 | 68.75% (11-5) | 26.00 | 0.8175 |
+| 0 | `f9a7b307c152906b` | 3, 1000, 1, 0–35 | 62.50% (10-6) | 29.75 | 0.7738 |
+| 0 | `8db9cab3212e6a0e` | 1（不搜）, 1000, 1, 0–23 | 37.50% (6-10) | -1.63 | 0.3669 |
+| 1 | **`b7c56992fb29ea26`（best）** | **6, 1000, 1, 12–35** | **81.25% (13-3)** | **36.06** | **0.9928** |
+| 1 | `cf4654d5abbc4906` | 3, 10, 1, 0–35 | 62.50% (10-6) | 27.69 | 0.7638 |
+| 1 | `bbb94df45ad07dc2` | 2, 1, 1, 0–23 | 62.50% (10-6) | 15.75 | 0.7038 |
+
+训练集是 4 pairs × 2 座 × 2 对手 = 16 局/基因组，样本很小、选择有噪声；因此 best 必须看独立种子
+benchmark（下一节）。可确认的是：关闭搜索（candidateLimit=1）只有 37.5%，搜索带来质变；
+`candidateLimit=2` 的起点 75%，gen1 的“只搜 12 月以后、放宽到 6 候选”达到 81.25% 并成为 best。
+
+
+## 3. Benchmark（v3 与 r6）
+
+**独立种子**（`seedBase=630000`，与训练 seed 620000 不重叠）40 pairs、每个 pair 对每个对手换座打 2 局：
+
+| 对手 | 局数 | 胜-负-平-失败 | 胜率 | Wilson 95% | 平均分差 |
+|---|---:|---|---:|---|---:|
+| v3 `e816f55f0506f071` | 80 | 62-18-0-0 | **77.50%** | 67.2%–85.3% | — |
+| r6 候选 `3db0625578f0c65f` | 80 | 63-17-0-0 | **78.75%** | 68.6%–86.3% | — |
+| 合计 | 160 | 125-35-0-0 | **78.125%** | 71.1%–83.8% | **+40.925** |
+
+genomeId `b7c56992fb29ea26`（planner 6/1000/1/12–35）。两个对手的 Wilson 下界都在 0.67 以上，
+远离 0.5；对 r6 候选（v3 系列里 53.75% 验证、对 r5 50.8% 的版本）达到 78.75%，
+对 v3 `e816`（系列基准）达到 77.50%——相比 v3 系列 49–56% 的胜率是质变。
+训练集 16 局上的 81.25% 与独立 160 局上的 78.125% 接近，未见过拟合迹象。
+
+原始汇总在 `data/evolve-v4/bench-v3-r6-agg.json`（`data/` 不入库）；复现命令见 §5。
+
+## 4. 成本与限制
+
+- 单局明显变慢：本轮 benchmark 160 局用 4 个 worker 约 9 分钟（折合约 13–14 s/局 CPU，v3 约 0.27 s/局，约 50×）。
+  搜索只在 play 阶段，rollout 到终局是主要开销；best 的 `candidateLimit=6` 只搜 12 月以后。
+- 搜索到的“最优”是**终局分差**，不是胜率；平局/极小分差时按 base 分回退。
+- draft 阶段没搜；当前实现也不做 2-ply（rollout 内部就是 prior 直接走）。
+- 80 局/对手的 Wilson 95% 区间约 ±8-9pp；正式结论需要更大样本。
+- 下一步：2-ply / 学习价值截断、rollout 并行化、draft 阶段的搜索、
+  prior 与 planner 联合进化、以及把 v4 planner 接入 chushou（需先过全系列/系列验收口径）。
+
+## 5. 复现
+
+```bash
+# 单个 v4 genome 对一组 v3 对手（每 pair 对每个对手换座打 2 局）
+pnpm evaluate:v4 -- --genome data/evolve-v4/best.json \
+  --pairs 40 --seed-base 630000 --out data/evolve-v4/bench.json \
+  --opponent v3=data/evolve-v3/champion.json \
+  --opponent r6=data/evolve-league-r6-candidate.json
+
+# planner 基因 GA（从 r5 包装，对手 v3+r6）
+pnpm evolve:v4 -- --start data/evolve-league-r5-champion.json \
+  --opponent v3=data/evolve-v3/champion.json \
+  --opponent r6=data/evolve-league-r6-candidate.json \
+  --population 5 --generations 2 --pairs 4 --seed-base 620000 --workers 3 \
+  --out data/evolve-v4
+```
+
+`data/evolve-v4/best.json` 是新结构产出的 genome（v4 包装）。

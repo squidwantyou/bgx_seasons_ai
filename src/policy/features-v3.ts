@@ -177,7 +177,7 @@ function cardGroup(card: SeasonsCardView, prefix: 'draft' | 'summon'): MacroGrou
   return cardTypeOf(card) === 'magic_item' ? `${prefix}_magic` : `${prefix}_familiar`;
 }
 
-function energyValueV3(
+export function energyValueV3(
   card: SeasonsCardView,
   params: GenomeV3Params,
   context: ScoreContextV3,

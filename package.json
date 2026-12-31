@@ -50,7 +50,9 @@
     "value:train": "tsx --tsconfig tsconfig.runtime.json scripts/train-value.ts",
     "value:matchup": "tsx --tsconfig tsconfig.runtime.json scripts/train-value-matchup.ts",
     "evolve:league": "tsx --tsconfig tsconfig.runtime.json scripts/evolve-league.ts",
-    "eval:series": "tsx --tsconfig tsconfig.runtime.json scripts/evaluate-series.ts"
+    "eval:series": "tsx --tsconfig tsconfig.runtime.json scripts/evaluate-series.ts",
+    "evaluate:v4": "tsx --tsconfig tsconfig.runtime.json scripts/evaluate-v4.ts",
+    "evolve:v4": "tsx --tsconfig tsconfig.runtime.json scripts/evolve-v4.ts"
   },
   "dependencies": {
     "@bgx/game-kit": "link:../boardgamex/packages/game-kit",

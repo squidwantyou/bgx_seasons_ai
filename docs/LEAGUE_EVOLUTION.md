@@ -1,5 +1,7 @@
 # Genome v3 联赛式进化（League Evolution）
 
+> 2026-12-31：v3 线性 genome 系列按主人指示停止进化；新结构 **Genome v4 = v3 prior + rollout planner** 见 [`GENOME_V4_DESIGN.md`](GENOME_V4_DESIGN.md)（benchmark：对 v3 `e816` 77.50%、对 r6 候选 `3db0` 78.75%，160 局）。
+
 ## 目的
 
 `evolve-v3.ts` 的阶段式进化对手池固定为 `random + greedy`，适合从零找 base/元素权重，但拿到的 champion 只是「对弱对手强」，对已有的强 v3 基因组（历史 champion、人类先验、以后训练出的 NN）未必更强。
