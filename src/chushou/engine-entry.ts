@@ -8,7 +8,10 @@ import type { SeasonsAction, SeasonsGameView } from '@bgx/seasons/protocol/seaso
 import { defaultParams } from '../policy/params.js';
 import { generateCandidates } from '../policy/candidates.js';
 import { HeuristicPolicyV3 } from '../policy/heuristic-v3.js';
+import { PlannerPolicyV4 } from '../policy/planner-v4.js';
 import { makeGenomeV3 } from '../policy/schema3.js';
+import { makeGenomeV4 } from '../policy/schema4.js';
+import { reconstructStateFromView } from '../policy/view-state.js';
 import { createRng } from '../rng.js';
 
 export interface SeasonsBrain {
@@ -39,6 +42,49 @@ export function actorOfView(view: SeasonsGameView): number | null {
 }
 
 export function createSeasonsBrain(input: unknown): SeasonsBrain {
+  const raw =
+    input && typeof input === 'object' && 'params' in input
+      ? (input as { params?: unknown }).params
+      : input;
+  const isV4 = !!raw && typeof raw === 'object' && (raw as { schema?: unknown }).schema === 4;
+
+  if (isV4) {
+    const genome = makeGenomeV4(input);
+    const policy = new PlannerPolicyV4(genome.params);
+    return {
+      genomeId: genome.id,
+      draftPriorId: 'bga-winner-prior-v1',
+      actorOf: actorOfView,
+      decide(view, seat) {
+        if (actorOfView(view) !== seat) return null;
+        const candidates = generateCandidates(view, seat);
+        if (candidates.length === 0) return null;
+        const seed = [
+          seat,
+          view.phase,
+          view.month,
+          view.draftRound,
+          view.currentPicker ?? '-',
+          view.turnOwner ?? '-',
+          view.pendingChoice?.key ?? '-',
+          candidates.length,
+        ].join(':');
+        const context = {
+          seat,
+          rng: createRng(seed),
+          params: defaultParams(),
+          policyId: policy.id,
+          rngSeed: seed,
+        };
+        const state = reconstructStateFromView(view, seat, seed);
+        const decision = state
+          ? policy.decideWithState(state, view, candidates, context)
+          : policy.decide(view, candidates, context);
+        return decision.action;
+      },
+    };
+  }
+
   const genome = makeGenomeV3(input);
   const policy = new HeuristicPolicyV3(genome.params);
 

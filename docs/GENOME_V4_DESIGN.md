@@ -127,3 +127,40 @@ pnpm evolve:v4 -- --start data/evolve-league-r5-champion.json \
 ```
 
 `data/evolve-v4/best.json` 是新结构产出的 genome（v4 包装）。
+
+## 6. 线上（chushou）约束：view-only 复核（2026-12-31）
+
+上面的 77.5% / 78.75% 是 **state-aware** 结果：评估时策略能拿到完整 `SeasonsState`
+（含真实牌序/对手手牌/未来 RNG）。chushou 是普通玩家客户端，实时通道只发裁剪后的
+`SeasonsGameView`，且 `newSeed = randomBytes(16)` 的 seed 不对外（`snapshot`/`update` 只带
+view；replay 仅 finished 对局）。因此线上若直接接 v4，只能在 view-only 下搜索。
+
+做了两件事：
+
+1. `src/policy/view-state.ts`：从 `SeasonsGameView` + 计数守恒重建 `SeasonsState`
+   （2 人 base 池 play 阶段；可见牌/能量/水晶/手牌/played/骰子/标记全部恢复；不可见的
+   对手手牌、牌库、墓地按剩余 base 牌池用确定性 RNG 抽样；计数不守恒/有 replica/有
+   pending choice 时返回 null，回退 prior）。
+2. `src/chushou/engine-entry.ts`：schema 4 时构造 `PlannerPolicyV4` 并使用重建 state；
+   schema 3 行为不变。
+
+重构正确性：在 state-aware v3 对局中比较重建视图与实际视图，94 个 play 决策有 86 个完全
+一致；差异仅 `draftInfo`(8)、他人 `drafted/organize*`(190)、`canUndo`(3)，没有能量/水晶/
+手牌/played/骰子等关键 play 字段差异。
+
+**view-only 棋力**（`scripts/eval-view.ts`，K=1，seed 无重叠）：
+
+| 版本 | 对手 | 局数 | 胜-负-平 | 胜率 | avgMargin |
+|---|---|---:|---|---:|---:|
+| online-k2 `3041b48737bef1e2`（planner 2/1000/1/12–35） | r5 `35b0508a95ab3909` | 48 | 22-26-0 | 45.83% | -6.56 |
+| 同上 | r6 `3db0625578f0c65f` | 48 | 26-22-0 | 54.17% | -1.94 |
+| 同上（minMonth=30） | r5 | 48 | 22-26-0 | 45.83% | +0.125 |
+| best `b7c56992fb29ea26`（planner 6/1000/1/12–35） | r5 | 15（提前停） | 5-10-0 | 33.3% | -13.47 |
+
+（r5 就是当前 chushou 线上的 genome；online-k2 由 best 改 planner 派生，id
+`3041b48737bef1e2`，存 `data/evolve-v4/online-k2.json`。）
+
+**结论：v4 的强增益主要依赖完整 state/未来 RNG，view-only 下对线上 r5 无稳定优势
+（约 46–54%，48 局），best 的 k6 更差；因此没有部署 v4，线上保持 r5。** 要上线必须先把
+新结构在 **view-only** 评估下重新进化（或找到合法的完整状态通道，但当前没有）。
+`view-state.ts` / `engine-entry.ts` 已保留，供后续 view-only 结构复用。
