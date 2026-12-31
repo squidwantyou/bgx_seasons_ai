@@ -17,6 +17,14 @@ import { reconstructStateFromView } from '../policy/view-state.js';
 import { createRng } from '../rng.js';
 import type { SeasonsPolicy } from '../policy/types.js';
 
+/**
+ * Number of independent hidden-state determinizations voted per play decision
+ * for schema 4. The view-only benchmark (docs/GENOME_V4_DESIGN.md §7) showed a
+ * single determinization is no better than the prior, while averaging 4
+ * determinizations is clearly stronger; keep this in sync with that report.
+ */
+const PLANNER_DETERMINIZATIONS = 4;
+
 export interface SeasonsBrain {
   readonly genomeId: string;
   /** Identifies the draft model baked into this bundle (not the genome). */
@@ -93,6 +101,7 @@ export function createSeasonsBrain(input: unknown): SeasonsBrain {
   if (schema === 4) {
     const genome = makeGenomeV4(input);
     const policy = new PlannerPolicyV4(genome.params);
+    const planner = genome.params.planner;
     return {
       genomeId: genome.id,
       draftPriorId: 'bga-winner-prior-v1',
@@ -109,11 +118,34 @@ export function createSeasonsBrain(input: unknown): SeasonsBrain {
           policyId: policy.id,
           rngSeed: seed,
         };
-        const state = reconstructStateFromView(view, seat, seed);
-        const decision = state
-          ? policy.decideWithState(state, view, candidates, context)
-          : policy.decide(view, candidates, context);
-        return decision.action;
+        const prior = policy.decide(view, candidates, context);
+        const inPlay =
+          view.phase === 'play' &&
+          view.turnOwner !== null &&
+          view.pendingChoice === null &&
+          view.month >= planner.minMonth &&
+          candidates.length > 1;
+        if (!inPlay) return prior.action;
+
+        const votes = new Map<number, number>();
+        let reconstructed = 0;
+        for (let index = 0; index < PLANNER_DETERMINIZATIONS; index += 1) {
+          const state = reconstructStateFromView(view, seat, `${seed}:d${index}`);
+          if (!state) continue;
+          reconstructed += 1;
+          const decision = policy.decideWithState(state, view, candidates, context);
+          votes.set(decision.candidateIndex, (votes.get(decision.candidateIndex) ?? 0) + 1);
+        }
+        if (reconstructed === 0) return prior.action;
+        let best = prior.candidateIndex;
+        let bestVotes = votes.get(best) ?? 0;
+        for (const [candidateIndex, count] of votes) {
+          if (count > bestVotes) {
+            best = candidateIndex;
+            bestVotes = count;
+          }
+        }
+        return candidates[best] ?? prior.action;
       },
     };
   }

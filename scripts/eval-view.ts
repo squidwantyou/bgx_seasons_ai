@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { runA2Game } from '../src/engine/a2.js';
+import { AppError } from '../src/errors.js';
 import { HeuristicPolicyV3 } from '../src/policy/heuristic-v3.js';
 import { PlannerPolicyV4 } from '../src/policy/planner-v4.js';
 import { reconstructStateFromView } from '../src/policy/view-state.js';
@@ -41,13 +42,28 @@ class ViewTunePolicy implements SeasonsPolicy {
     return { action: candidates[best]!, candidateIndex: best, score: bestVotes, reason: `tune k=${K}` };
   }
 }
-let wins = 0, losses = 0, draws = 0, margin = 0;
+let wins = 0, losses = 0, draws = 0, failures = 0, margin = 0;
 const started = performance.now();
 for (let i = 0; i < games; i += 1) {
-  const r = runA2Game({ seed: `${seedBase}:${i}`, policy: new ViewTunePolicy(), opponent, focusSeat: 0, computeHashes: false });
+  let r;
+  try {
+    r = runA2Game({ seed: `${seedBase}:${i}`, policy: new ViewTunePolicy(), opponent, focusSeat: 0, computeHashes: false });
+  } catch (error) {
+    // A rare engine-level infinite loop (ERR_STEP_LIMIT) must not drop the rest
+    // of the batch: count it as a loss with the same margin penalty as the
+    // v5/v3 evaluators and keep going.
+    if (error instanceof AppError && error.code === 'ERR_STEP_LIMIT') {
+      failures += 1;
+      losses += 1;
+      margin -= 200;
+      console.log(`game ${i}: failed (step limit)`);
+      continue;
+    }
+    throw error;
+  }
   const my = r.scores[0] ?? 0, other = r.scores[1] ?? 0;
   margin += my - other;
   if (r.draw) draws += 1; else if (r.winner === 0) wins += 1; else losses += 1;
   console.log(`game ${i}: winner=${r.winner} scores=${r.scores.join('-')} ms=${r.durationMs.toFixed(0)}`);
 }
-console.log(JSON.stringify({ games, wins, losses, draws, winRate: (wins + draws * 0.5) / games, avgMargin: margin / games, elapsedSec: (performance.now() - started) / 1000 }));
+console.log(JSON.stringify({ games, wins, losses, draws, failures, winRate: (wins + draws * 0.5) / games, avgMargin: margin / games, elapsedSec: (performance.now() - started) / 1000 }));

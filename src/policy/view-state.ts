@@ -137,17 +137,53 @@ export function reconstructStateFromView(
 
   const knownCount = new Map<number, number>();
   let maxUid = 0;
+  const usedUids = new Set<number>();
   for (const card of known) {
     knownCount.set(card.i, (knownCount.get(card.i) ?? 0) + 1);
+    usedUids.add(card.u);
     if (card.u > maxUid) maxUid = card.u;
   }
-  const unknownIds: number[] = [];
-  for (const id of BASE_IDS) {
-    const used = knownCount.get(id) ?? 0;
-    if (used > COPIES_PER_CARD) return null;
-    for (let i = used; i < COPIES_PER_CARD; i += 1) unknownIds.push(id);
+
+  // Opponent picks known from the viewer's draft intel (2-player only). For
+  // rounds 2-9 the opponent's pick is attributable, so every opponent card
+  // that is not already visible must still sit in their hidden zones or the
+  // discard pile (or, rarely, back in the deck). Sampling those concrete
+  // cards first is far more faithful than a uniform draw from the whole
+  // remainder, because it pins down most of the hidden hand/decks.
+  let knownHidden: { i: number; u: number }[] = [];
+  if (view.playerCount === 2 && view.draftInfo && view.draftInfo.seat === seat) {
+    const seen = new Set<number>();
+    for (const group of view.draftInfo.groups) {
+      for (let index = 0; index < group.cards.length; index += 1) {
+        const card = group.cards[index]!;
+        const takenBy = group.seats[index];
+        if (takenBy === undefined || takenBy === seat) continue;
+        if (usedUids.has(card.u) || seen.has(card.u)) continue;
+        if (!BASE_IDS.includes(card.i)) continue;
+        seen.add(card.u);
+        knownHidden.push({ i: card.i, u: card.u });
+      }
+    }
   }
-  if ([...knownCount.keys()].some((id) => !BASE_IDS.includes(id))) return null;
+
+  const buildPool = (
+    hidden: readonly { i: number; u: number }[],
+  ): { unknownIds: number[]; maxUid: number } | null => {
+    const counts = new Map<number, number>(knownCount);
+    let uid = maxUid;
+    for (const card of hidden) {
+      counts.set(card.i, (counts.get(card.i) ?? 0) + 1);
+      if (card.u > uid) uid = card.u;
+    }
+    const ids: number[] = [];
+    for (const id of BASE_IDS) {
+      const used = counts.get(id) ?? 0;
+      if (used > COPIES_PER_CARD) return null;
+      for (let i = used; i < COPIES_PER_CARD; i += 1) ids.push(id);
+    }
+    for (const id of counts.keys()) if (!BASE_IDS.includes(id)) return null;
+    return { unknownIds: ids, maxUid: uid };
+  };
 
   const target =
     view.deckCount +
@@ -155,14 +191,30 @@ export function reconstructStateFromView(
     other.handCount +
     other.library2Count +
     other.library3Count;
-  if (unknownIds.length !== target) return null;
+
+  let pool = buildPool(knownHidden);
+  if (pool === null || pool.unknownIds.length + knownHidden.length !== target) {
+    // Draft intel doesn't line up with the visible counts (edge cases such as
+    // cards removed from the game); ignore it rather than refuse the state.
+    knownHidden = [];
+    pool = buildPool(knownHidden);
+  }
+  if (pool === null || pool.unknownIds.length + knownHidden.length !== target) return null;
+  maxUid = pool.maxUid;
+  const unknownIds = pool.unknownIds;
 
   const rng = createRng(seed);
   const shuffled = rng.shuffle(unknownIds);
+  const hidden = rng.shuffle([...knownHidden]);
+  let hiddenCursor = 0;
   let cursor = 0;
   const take = (count: number): SeasonsCardView[] => {
     const out: SeasonsCardView[] = [];
-    for (let i = 0; i < count; i += 1) {
+    while (out.length < count && hiddenCursor < hidden.length) {
+      const card = hidden[hiddenCursor++]!;
+      out.push({ i: card.i, u: card.u });
+    }
+    while (out.length < count) {
       const id = shuffled[cursor++];
       if (id === undefined) throw new Error('view-state: hidden card pool exhausted');
       out.push({ i: id, u: maxUid + cursor });
@@ -174,7 +226,7 @@ export function reconstructStateFromView(
   const oppLibrary2 = take(other.library2Count);
   const oppLibrary3 = take(other.library3Count);
   const discard = take(view.discardCount);
-  const deck = take(shuffled.length - cursor);
+  const deck = take(view.deckCount);
 
   const players: SeasonsPlayerState[] = [0, 1].map((index) => {
     const source = view.players[index]!;

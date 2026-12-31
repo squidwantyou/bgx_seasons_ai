@@ -56,7 +56,8 @@
     "migrate:v5": "tsx --tsconfig tsconfig.runtime.json scripts/migrate-v5.ts",
     "evolve:v5": "tsx --tsconfig tsconfig.runtime.json scripts/evolve-v5.ts",
     "build:v5-ga": "tsx --tsconfig tsconfig.runtime.json scripts/build-v5-ga.ts",
-    "evolve:v4": "tsx --tsconfig tsconfig.runtime.json scripts/evolve-v4.ts"
+    "evolve:v4": "tsx --tsconfig tsconfig.runtime.json scripts/evolve-v4.ts",
+    "build:eval-view": "tsx --tsconfig tsconfig.runtime.json scripts/build-eval-view.ts"
   },
   "dependencies": {
     "@bgx/game-kit": "link:../boardgamex/packages/game-kit",
