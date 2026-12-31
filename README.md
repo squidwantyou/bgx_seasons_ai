@@ -46,6 +46,7 @@ pnpm verify:champion --champion data/evolve-v3/champion.json --games 1000 --seed
 pnpm evaluate:v4 -- --genome data/evolve-v4/best.json --pairs 40 --seed-base 630000 --out data/evolve-v4/bench.json --opponent v3=data/evolve-v3/champion.json --opponent r6=data/evolve-league-r6-candidate.json
 pnpm migrate:v5 -- --from data/evolve-league-r5-champion.json --out data/evolve-v5/start.json
 pnpm evaluate:v5 -- --genome data/evolve-v5/start.json --pairs 300 --seed-base 670000 --opponent r5=data/evolve-league-r5-champion.json
+pnpm evolve:v5 -- --out-dir data/evolve-v5/pilot-1 --population 10 --games 160 --generations 4 --hard-seed-count 3 --validation-games 600
 pnpm evolve:v4 -- --start data/evolve-league-r5-champion.json --population 5 --generations 2 --pairs 4 --workers 3 --opponent v3=data/evolve-v3/champion.json --opponent r6=data/evolve-league-r6-candidate.json --out data/evolve-v4
 ```
 
@@ -57,7 +58,7 @@ pnpm evolve:v4 -- --start data/evolve-league-r5-champion.json --population 5 --g
 - `src/policy/schema3.ts` + `features-v3.ts` + `heuristic-v3.ts`：2699 基因注册表与 v3 打分适配层（cardTime 12 季、macro 9 动作组、pair 低秩）；默认 genome 与 v1 逐候选/逐局零交互等价，已由 `test/zero-interaction.test.ts` 覆盖，尚未接 A2/A1 默认路径。
 - `src/policy/warmstart.ts` + `scripts/warmstart.ts`：Stage 0 warm start，用 heuristic-v1 对 random/greedy 跑训练 seed，按“牌×季节”最终分差的 shrink 估计初始化 cardTime/timeBias（macro/pair 置 0）；10k 局单进程 **919s**、峰值 RSS **158MB**、729,367 条观测；warm genome `3804928f6468334c` 在 1000 局验证集 **88.4%**（默认 genome 86.7%），random 91.2%、greedy 85.6%。
 - `src/policy/schema4.ts` + `src/policy/planner-v4.ts` + `scripts/evaluate-v4.ts` + `scripts/evolve-v4.ts`：**Genome v4（新结构）** = 完整 v3 `prior` + `planner`（候选数/差距阈值/playouts/月份窗）；play 阶段用 prior 取候选，再整局 rollout 选终局分差最大的动作。best 基因 `b7c56992fb29ea26`（candidateLimit=6、minMonth=12、maxMonth=35），对 v3（`data/evolve-v3/champion.json`）与 r6 候选的 benchmark 见 `docs/GENOME_V4_DESIGN.md`。
-- `src/policy/schema5.ts` + `features-v5.ts` + `heuristic-v5.ts` + `migrate-v5.ts`：**Genome v5 先验**（2026-12-31，按主人设计精简）：**1435 基因**（权重 6、动作 13、骰子 6、标准池 50 张牌、季节/宏观/牌牌），`EV = cards.value + CTX`；骰子奖励全部软编码，默认提高抽牌与唤能。v3→v5 热启动在非骰子动作上逐项等价；公平测试见 `docs/GENOME_V5_DESIGN.md`。**尚未部署**，线上仍是 r5 `35b0508a95ab3909`；v5 目前没有 planner。
+- `src/policy/schema5.ts` + `features-v5.ts` + `heuristic-v5.ts` + `migrate-v5.ts` + `src/evo/evolve-v5.ts` + `scripts/evolve-v5.ts`：**Genome v5 先验**（2026-12-31，按主人设计精简）：**1435 基因**（权重 6、动作 13、骰子 6、标准池 50 张牌、季节/宏观/牌牌），`EV = cards.value + CTX`；骰子奖励全部软编码，默认提高抽牌与唤能。初始 card value 可用澳门分表（50/50 按 id 对上，只做保持排序的线性缩放）；v5 league GA 支持双起点、全基因、r5+r6 训练、r6 验证、代表对局预筛。v3→v5 热启动在非骰子动作上逐项等价；pilot 与公平测试见 `docs/GENOME_V5_DESIGN.md`。**尚未部署**，线上仍是 r5 `35b0508a95ab3909`；v5 目前没有 planner。
 - `scripts/evolve-v3.ts` + `src/evo/evolve-v3.ts`：Stage A–E 分阶段进化（A base 317 / B 牌残差+timeBias 297 / C cardTime 1140 / D macro 90 / E pair 1140；32 个体、64 局/代、每代原子 checkpoint）。10 小时全量结果：A 96.1%、B 95.5% 回滚、C 95.9%、D 96.0%、E 96.0%；最终 champion `e816f55f0506f071` 验证 **96.0%**（random 96.8%、greedy 95.2%）。
 - `scripts/evaluate.ts`：heuristic 对 random/greedy 的 1000 局评估（座位交替、决策耗时 p50/p95/p99）。P4 实测：对 random **91.05%**、对 greedy **81.6%**，决策 p95 **0.016ms**。
 - `src/a1/`：账号注册/登录 + cookie jar（600）、HTTP + Socket.IO、建房/加入/开局/join、行动门控、actionId 幂等重发、错误重试、断线重连、watchdog、4 房并发调度。P6 实测：训练服 20 局 **0 失败 / 0 非法**、40s；强制断线 1 次后继续；watchdog 能在 5s 无 view 后 abort。

@@ -94,8 +94,9 @@ element  : rewards[element] * dice.element   （每个元素）
 - `src/evo/evaluate.ts` 的 `evaluateGenomeV5` + `scripts/evaluate-v5.ts`：
   公平（view-only）评估。
 - `src/chushou/engine-entry.ts`：支持 `schema: 5` 的普通策略路径（尚未打包/部署）。
-- 测试：`test/schema5.test.ts`（7 例）、`test/genome-v5.test.ts`（5 例）；
-  `pnpm test` 全仓 **38 文件 / 189 tests 全过**（2026-12-31）。
+- 测试：`test/schema5.test.ts`（7 例）、`test/genome-v5.test.ts`（5 例）、
+  `test/evolve-v5.test.ts`（8 例）；`pnpm test` 全仓 **39 文件 / 197 tests 全过**
+  （2026-12-31）。
 
 热启动对拍（`genomeV5FromV3`）：
 
@@ -143,3 +144,88 @@ pnpm migrate:v5 -- --from data/evolve-league-r5-champion.json \
 pnpm evaluate:v5 -- --genome data/evolve-v5/start.json --pairs 300 \
   --seed-base 670000 --opponent r5=data/evolve-league-r5-champion.json
 ```
+
+## 6. 澳门分作为 card value 初始值（2026-12-31）
+
+- 来源：`全卡卡表（含澳门分）.xls`，sheet `全卡卡表`，列 `澳门分`，`基础` 50 行；
+  本地副本 `/home/squid/DSH_workspace/card-table/card-table.xls`。
+- 50 张基础牌按 **printed id 1–50** 全部对应上，没有缺牌；少量中英文译名差异
+  （例如 id 44 Necrotic Kriss=噬魂匕首、id 49 Sid Nightshade / 本仓库 Sid Nightshare），
+  但 id 一一对应。原始分在 `data/evolve-v5/macau-scores.json`。
+- **强弱顺序完全按澳门分，不做混合、平滑、反转。** 只做一个保持排序的线性缩放，
+  把澳门分对齐到旧 v5 热启动 `cards.value` 的均值/标准差（均值 2.893767，
+  标准差 2.882578）：
+
+```text
+scaled = 2.893767 + 2.882578 * (macau - 276.76) / 845.1707
+```
+
+  缩放后范围 -0.8708 ~ 10.4355（澳门分原范围 -827 ~ 2488）。
+- 两个起点（都带这个 card value 初始化，其余基因组沿用 r5 热启动）：
+  - `data/evolve-v5/start-macau-current-dice.json`，id `02dd49b71a637f3c`
+    （起点 B 的 current dice：抽牌 1.6、唤能 1.2+1.8）
+  - `data/evolve-v5/start-macau-old-dice.json`，id `2bb4ed717db127ba`
+    （起点 B 的 old dice：抽牌 0.8、唤能 0.8+1.4）
+- 初始对 r5（300 局，seedBase 680000）：current-dice 35.0%，old-dice 39.0%。
+  这是因为其余基因仍是 r5 的旧标定；换成澳门分的 card value 排序后需要重新适应，
+  不代表澳门分排序有问题。pilot 的 r6 验证基线（二者中较好者）为 38.5%。
+
+## 7. v5 联赛 GA + 代表对局预筛（本地 pilot）
+
+实现：
+
+- `src/evo/evolve-v5.ts` + `scripts/evolve-v5.ts`（`pnpm evolve:v5`）：
+  全 1435 基因；起点 B 的双起点同时进初始种群；训练 r5+r6、验证 r6；
+  series-min + 0.005×avgMargin + 正则化；跨代累计评估；精英 4 / 锦标赛 3 /
+  45-45-10 均匀交叉 / 分组三角变异；整数阈值改成 ±1 步长。
+- 每个 genome 都用同一批 seed 的**逐局结果**做统计（与 `evaluateGenomeV5` 完全一致，
+  单测验证），这样能拿到当轮 champion 的具体败局。
+- 代表对局：每轮结束后取当前 champion 的**真正败局**，优先挑当轮其他 genome
+  已经赢过的那些（按对方排名从高到低、再按分差从小到大），最多 3 个；
+  如果不够再补 champion 的其他败局/和局/最接近胜局。
+- 预筛：下一代每个 crossover+mutation 子代必须在 3 个代表对局上**全部赢**，
+  才允许进入下一代；失败就丢弃并重新生成，最多 80 次，仍无通过则兜底取预筛
+  胜场最多的候选。精英保留不预筛。
+
+**为什么不是“champion 的全部败局”**：先把 3 个最接近败局当代表对局做了可行性
+测试：100 个全量突变、100 个 crossover+mutation 全部 3/3 通过率是 0；
+每次只动 1/3/5/10 个基因、各 120 次，全通过率也全为 0（甚至赢下其中任意一局
+都很罕见）。直接要求“突变必须赢下随机败局”会让 screening 永远靠兜底。
+改成“champion 败局中已被当前种群赢过的那些”后，探针的 3/3 通过率为 10/120；
+pilot 实际 screening：25 次 6 过、14 次 6 过、61 次 6 过，**兜底 0 次**。
+
+本地 pilot 配置：pop 10、160 局/基因组（r5/r6 各 80）、4 代、seedBase 11,000,000 /
+验证 12,000,000、验证对手仅 r6、验证 600 局、hardSeedCount=3、attempts=80。
+
+结果（`data/evolve-v5/pilot-1/`）：
+
+| 项 | 数据 |
+|---|---|
+| 初始最好起点（old-dice，id `2bb4ed71...`）对 r6 | 231W-369L = **38.5%** |
+| 最终代最佳 `c60f6c78e3cafad0` 对 r6（600 局） | 229W-370L-1D = **38.17%**，avgMargin -12.22 |
+| 验收 | `accepted=false`（未达 53% / Wilson 下界） |
+| 最终代最佳对 r5（另跑 300 局，seedBase 690000） | 124W-174L-2D-1F = **41.33%** |
+| 四代训练整体胜率（r5+r6，160 局/代） | 38.75% / 45.63% / 37.5% / 33.75% |
+| 四代 bestFitness（累计 effective） | 0.292 / 0.418 / 0.355 / 0.316 |
+| screening（跨 3 次换代） | 尝试 100 次，通过 18 次，兜底 0 次 |
+
+观察：
+
+- 预筛机制本身工作：通过率约 18%，没有靠兜底；所以“突变必须赢代表对局”这一关
+  在“代表对局是 champion 败局且已被别人赢过”的口径下是可执行的。
+- 但 160 局/基因组（r5/r6 各 80）噪声太大；第 2 代训练胜率曾到 45.6%，
+  最终验证反而低于基线。这个 pilot 不能判断强弱，只能验证工程链路。
+- 这次 pilot 只保存了最终代最佳；**中间代 champion 当时未落盘**（已补上
+  每代 `champions/generation-N.json`，下次可回看）。要判断“第 2 代是不是更好的
+  champion”需要更大样本重跑。
+
+**当前状态**：未部署；线上仍是 r5 `35b0508a95ab3909`；v5 仍只有先验（没有 planner）。
+
+## 8. 下一步建议
+
+1. 先决定一个可能影响很大的点：代表对局是否就按这次口径（champion 败局中，
+   已被当前种群赢过的），还是坚持“全部 champion 败局”。后者目前是 0 通过率。
+2. 把训练局数从 160/160 提到至少 400–640 局/对手/基因组，并跑更多代；
+   否则无法区分 45.6% 这种波动和真实提升。可继续本地或者用 af3 夜间并行。
+3. 需要补：每代 champion 落盘（已加）、checkpoint/resume、worker 并行。
+4. 若这条先验路线能看到稳定提升，再把它包进 v4/v5 planner；目前 v5 还没有搜索层。

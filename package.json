@@ -54,6 +54,7 @@
     "evaluate:v4": "tsx --tsconfig tsconfig.runtime.json scripts/evaluate-v4.ts",
     "evaluate:v5": "tsx --tsconfig tsconfig.runtime.json scripts/evaluate-v5.ts",
     "migrate:v5": "tsx --tsconfig tsconfig.runtime.json scripts/migrate-v5.ts",
+    "evolve:v5": "tsx --tsconfig tsconfig.runtime.json scripts/evolve-v5.ts",
     "evolve:v4": "tsx --tsconfig tsconfig.runtime.json scripts/evolve-v4.ts"
   },
   "dependencies": {
