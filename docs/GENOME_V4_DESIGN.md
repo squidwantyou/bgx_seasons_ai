@@ -237,3 +237,34 @@ gauge=4 < played=5、手牌 7 张全部 `summonError=召唤等级不足`，引�
 r3 56.10%（1000 局），**全部 ≥53% 且 Wilson 95% 下界 >0.5**（r3 首批 400 局 54.37% 下界 49.5%
 没过，追加 600 局新 seed 后合并 1000 局 56.10%、下界 53.0% 才过线）。
 按 12-19 授权可以更新 chushou（见 chushou `docs/WORKLOG.md` 2027-01-01 条）。
+
+## 8. 搜索预算配对 A/B：K / candidateLimit / playouts（2027-01-02）
+
+§7 定下线上 K=4、c=2 后，本轮在不改 genome/prior 的前提下回答「多给搜索预算是否更强」。
+af3 A10G 夜间，8 进程 × 50 局 × 8 shard = **400 局/配置**，seedBase 与 §7 相同
+（`v4view-k2k4-r5-s0..7`），对手 = 线上 r5 `35b0508a95ab3909`。评估 bundle 用含 2027-01-01
+梦境药剂空转修复的最新源码重打（`eval-view-draftinfo2.mjs`）；同种子基线与 §7 相差仅 1 局
+（231-169 → **232-168**），说明修复对这批对局几乎无影响。
+
+| 配置 | 局数 | 胜-负-平 | 胜率 | Wilson 95% | avgMargin | 配对 vs K4c2 | CPU/局 |
+|---|---:|---|---:|---|---:|---|---:|
+| **K=4 c=2 playouts=1（线上）** | 400 | 232-168-0 | **58.00%** | [53.1,62.7] | +5.78 | — | 8.38s |
+| K=8 c=2 playouts=1 | 400 | 232-168-0 | 58.00% | [53.1,62.7] | +8.54 | 45/45，McNemar p=1 | 16.35s |
+| K=4 c=4 playouts=1 | 400 | 215-184-1 | 53.87% | [49.0,58.7] | +2.79 | 66/49，p=0.135 | 14.53s |
+| K=4 c=2 playouts=2 | 400 | 236-164-0 | 59.00% | [54.1,63.7] | +9.17 | 43/47，p=0.752 | 16.39s |
+
+- **K=8**（每个决策 8 次 determinization 多数投票）与 **playouts=2**（同一 determinization 内
+  2 次不同随机种子的整局 rollout）都只把平均分差做大（+5.78 → +8.54 / +9.17），胜率在
+  400 局样本下与 K=4 统计不可区分（McNemar p=1 / 0.752），成本翻倍（约 16s/局 CPU）。
+- **c=4** 把候选池从 prior 前 2 名扩到前 4 名，反而掉到 53.87%（Wilson 下界 0.49，连系列
+  验收的 >0.5 都过不了；与基线差 4pp 也不显著 p=0.135）——扩候选引入的 rollout 噪声大于
+  多找到好动作的收益。
+- **结论：线上继续 K=4 c=2 playouts=1**，不把翻倍成本换一个测不出来的 +1pp；chushou 不改
+  （genome online-k2 `3041b48737bef1e2`，`PLANNER_DETERMINIZATIONS=4`）。在 r5 prior 下，
+  v4 planner 的搜索预算（determinization / 候选数 / playout 维度）已饱和：要再涨棋力得换
+  更强先验/rollout 策略，或把搜索扩展到目前不搜的 `draft`/`organize`（`view-state.ts` 目前
+  只支持 2 人 base 池 play 阶段），而不是继续加预算。
+- 工具：`scripts/eval-view.ts` 新增**可选第 8 个参数 playouts**：
+  `node eval-view.mjs <games> <seedBase> <K> <candidateLimit> <minMonth> <opponent> [playouts]`；
+  不传时保持 genome 里的 playouts。`pnpm build:eval-view` 即可打进单文件 bundle。
+- 本轮只改 AI 仓脚本/文档，未改 `bgx_seasons/src/**`、未部署宿主。

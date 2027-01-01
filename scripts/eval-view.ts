@@ -16,13 +16,22 @@ const K = Number(process.argv[4] ?? 1);
 const candidateLimit = Number(process.argv[5] ?? 6);
 const minMonth = Number(process.argv[6] ?? 12);
 const oppPath = process.argv[7] ?? 'data/evolve-v3/champion.json';
+const playouts = Number(process.argv[8] ?? 0);
 const v4 = JSON.parse(readFileSync('data/evolve-v4/best.json', 'utf8'));
-const params = { ...(v4.params ?? v4), planner: { ...(v4.params ?? v4).planner, candidateLimit, minMonth } };
+const params = {
+  ...(v4.params ?? v4),
+  planner: {
+    ...(v4.params ?? v4).planner,
+    candidateLimit,
+    minMonth,
+    ...(playouts > 0 ? { playouts } : {}),
+  },
+};
 const planner = new PlannerPolicyV4(params);
 const opponent = new HeuristicPolicyV3(loadStartGenome(oppPath).params);
 
 class ViewTunePolicy implements SeasonsPolicy {
-  readonly id = `view-tune-k${K}-c${candidateLimit}-m${minMonth}`;
+  readonly id = `view-tune-k${K}-c${candidateLimit}-m${minMonth}${playouts > 0 ? `-p${playouts}` : ''}`;
   decide(view: SeasonsGameView, candidates: readonly SeasonsAction[], ctx: DecisionContext): PolicyDecision {
     const seed = [ctx.seat, view.phase, view.month, view.draftRound, view.currentPicker ?? '-', view.turnOwner ?? '-', view.pendingChoice?.key ?? '-', candidates.length].join(':');
     const baseCtx = { seat: ctx.seat, rng: createRng(seed), params: defaultParams(), policyId: planner.id, rngSeed: seed };
