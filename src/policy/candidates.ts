@@ -659,6 +659,30 @@ function activationKeys(card: SeasonsCardView): string[] {
   return keys.length > 0 ? keys : ['default'];
 }
 
+const DREAM_POTION_ID = 24;
+
+/**
+ * 梦境药剂只有在「牺牲自身（或神盾替身）后还存在可免费召唤的手牌」时才有效。
+ * 召唤等级 = 场上牌数时，引擎先给出 dream_unavailable 的取消项、取消后状态
+ * 原样回滚（见 `docs/reference/费用预检.txt`），无状态的策略会在该局面无限
+ * 重复 activate → cancel。这里用视图可确定的条件提前排除这个必定无进展的动作。
+ */
+function dreamFreeSummonPossible(view: SeasonsGameView, seat: number): boolean {
+  const player = view.players[seat];
+  if (!player) return false;
+  // 免费召唤要求 gauge > 离场后的场上牌数；离场会少一张，所以 gauge 必须 >= 当前场上数。
+  if (player.gauge < player.played.length) return false;
+  const hand = player.hand;
+  if (!hand || hand.length === 0) return false;
+  return hand.some((card) => {
+    if (NON_HAND_SUMMON_CARDS.has(card.i)) return false;
+    const def = CARD_BY_ID.get(card.i);
+    if (!def) return false;
+    if ((def.effect?.abilities ?? []).some((ability) => ability.kind === 'no_free_summon')) return false;
+    return canSummonConditional(view, seat, card);
+  });
+}
+
 function activateCandidates(view: SeasonsGameView, seat: number): SeasonsAction[] {
   const player = view.players[seat];
   if (!player) return [];
@@ -667,6 +691,7 @@ function activateCandidates(view: SeasonsGameView, seat: number): SeasonsAction[
     const errors = card.activationErrors;
     // 字段只在本回合本人可激活时出现；空对象表示所有能力都通过预检。
     if (errors === undefined) continue;
+    if (card.i === DREAM_POTION_ID && !dreamFreeSummonPossible(view, seat)) continue;
     for (const key of activationKeys(card)) {
       if (key in errors) continue;
       out.push(

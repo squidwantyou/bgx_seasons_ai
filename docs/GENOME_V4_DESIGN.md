@@ -220,11 +220,18 @@ uid 唯一且每 id ≤2 份、同 seed 确定、无 draftInfo 仍可重建）�
   （`PLANNER_DETERMINIZATIONS = 4`），与 `eval-view.ts` 的 ViewTunePolicy 同逻辑；新增
   `test/chushou-planner.test.ts` 2 例（month≥12 合法候选 + 确定性、pending 回退 prior）。
 
-**既有引擎死循环（非 v4 引起）**：`v4view-k2k4-v3-s4:1` 这局用 v4 K=4 跑到 20,000 步
-`ERR_STEP_LIMIT`；把同一 seed、同一对手换成纯 r5 vs v3 的普通策略也 20,000 步不结束。
-所以是既有引擎/规则的罕见死循环，不是 planner 的问题。`scripts/eval-view.ts` 已改为捕获
-`ERR_STEP_LIMIT` 按败局记（margin -200）并继续，不再让整批 shard 崩掉；v3 那一 shard 因此
-只有 350 局（其余 7 个 shard）。v3/r2/r3 是对手包里的 r3 `ca06179329be75c1` 等已上线系列版本。
+**「20,000 步死循环」已定位并修复（2027-01-01 23:10，非引擎问题）**：`v4view-k2k4-v3-s4:1` 这局
+用 v4 K=4 跑到 20,000 步 `ERR_STEP_LIMIT`；同 seed、同对手换成纯 r5 vs v3 也 20,000 步。
+根因不是引擎：座位 1（v3 策略）在 month 24 反复 `activate` 梦境药剂（card id 24），此时
+gauge=4 < played=5、手牌 7 张全部 `summonError=召唤等级不足`，引擎按
+`docs/reference/费用预检.txt` 返回 `dream_unavailable`（仅 `cancel`），取消后状态原样回滚、
+不标记激活；无状态策略在相同 view 上重复同一动作形成空转。**修复**：`src/policy/candidates.ts`
+的 `activateCandidates` 对卡 24 增加 `dreamFreeSummonPossible()`（`gauge >= played.length`
+且手牌至少一张非 222/73、无 `no_free_summon`、`canSummonConditional` 通过才发 activate）；
+`test/candidates.test.ts` +3 例。修复后该 seed 190 步 / 0.25s 正常结束（80-33），
+`eval-view 2 "v4view-k2k4-v3-s4" 4 2 12` 2 局 0 failure（game1 104-40）。
+`scripts/eval-view.ts` 仍保留 `ERR_STEP_LIMIT` 捕获按败局记（margin -200）作为兜底；
+之前 v3 那 shard 因此只有 350 局。v3/r2/r3 是对手包里的 r3 `ca06179329be75c1` 等已上线系列版本。
 
 **系列验收（按 m01357 口径逐对手）**：r5 57.75% / r6 57.00% / v3 65.43% / r2 62.88% /
 r3 56.10%（1000 局），**全部 ≥53% 且 Wilson 95% 下界 >0.5**（r3 首批 400 局 54.37% 下界 49.5%

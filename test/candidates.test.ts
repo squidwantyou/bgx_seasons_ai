@@ -197,6 +197,42 @@ describe('P3 动作候选', () => {
     ).toBe(true);
   });
 
+  it('梦境药剂召唤等级已满时不再给出 activate（避免 activate→cancel 空转循环）', () => {
+    const view = fabricatedView({
+      gauge: 4,
+      played: [
+        { u: 48, i: 24, activationErrors: {} },
+        { u: 11, i: 12 },
+        { u: 12, i: 12 },
+        { u: 13, i: 12 },
+        { u: 14, i: 12 },
+      ],
+      hand: [{ u: 89, i: 45 }],
+    });
+    const activations = generateCandidates(view, 0).filter((action) => action.type === 'activate');
+    expect(activations.some((action) => action.cardUid === 48)).toBe(false);
+  });
+
+  it('梦境药剂召唤等级足够且手牌可免费召唤时保留 activate', () => {
+    const view = fabricatedView({
+      gauge: 2,
+      played: [{ u: 48, i: 24, activationErrors: {} }],
+      hand: [{ u: 89, i: 45 }],
+    });
+    const activations = generateCandidates(view, 0).filter((action) => action.type === 'activate');
+    expect(activations).toContainEqual({ type: 'activate', cardUid: 48 });
+  });
+
+  it('梦境药剂手牌全为不可免费召唤时不给 activate', () => {
+    const view = fabricatedView({
+      gauge: 2,
+      played: [{ u: 48, i: 24, activationErrors: {} }],
+      hand: [{ u: 1, i: 222 }],
+    });
+    const activations = generateCandidates(view, 0).filter((action) => action.type === 'activate');
+    expect(activations.some((action) => action.cardUid === 48)).toBe(false);
+  });
+
   it('use-badge 在徽章未用完时出现', () => {
     const view = fabricatedView({ energies: { water: 2, air: 0, fire: 0, earth: 0 } });
     const actions = generateCandidates(view, 0);
